@@ -16,7 +16,7 @@ Browse, search, and preview thousands of artist styles. Right-click any card to 
 
 ## Want to generate AI art with these styles?
 
-This gallery pairs perfectly with **[MooshieUI](https://github.com/Mooshieblob1/MooshieUI)** — a beginner-friendly front-end for ComfyUI that makes generating AI images straightforward, no technical setup required.
+This gallery pairs perfectly with **[MooshieUI](https://mooshieui.com)** — a beginner-friendly front-end for ComfyUI that makes generating AI images straightforward, no technical setup required.
 
 ## Development
 

@@ -892,7 +892,7 @@
 
         <!-- MooshieUI promo -->
         <a
-          href="https://mooshieui.mooshieblob.com"
+          href="https://mooshieui.com"
           target="_blank"
           rel="noopener noreferrer"
           class="flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-accent-500 hover:text-neutral-50"
@@ -1258,7 +1258,7 @@
       >fartcore</a></span>
       <span>·</span>
       <a
-        href="https://mooshieui.mooshieblob.com"
+        href="https://mooshieui.com"
         target="_blank"
         rel="noopener noreferrer"
         class="text-[var(--accent-ink)] transition-colors hover:text-accent-400"
