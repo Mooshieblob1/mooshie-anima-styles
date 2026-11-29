@@ -45,6 +45,55 @@ export interface ArtistManifestShardMeta {
   path: string;
 }
 
+export type StyleFacetId =
+  | "muted"
+  | "pastel"
+  | "vibrant"
+  | "dark"
+  | "warm"
+  | "cool"
+  | "high-contrast"
+  | "soft"
+  | "cel"
+  | "painterly";
+
+export interface StyleFacetMeta {
+  id: StyleFacetId;
+  label: string;
+  description: string;
+}
+
+export interface StyleIndexEntry {
+  /** Indices into StyleIndex.facets. */
+  f: number[];
+  /** Top visually similar artist slugs ordered by cosine similarity. */
+  n: string[];
+}
+
+export interface StyleIndex {
+  version: number;
+  releasePrefix: string;
+  minPosts?: number;
+  indexedCount: number;
+  facets: StyleFacetId[];
+  items: Record<string, StyleIndexEntry>;
+}
+
+export interface MixerItem {
+  slug: string;
+  tag: string;
+  weight: number;
+  locked?: boolean;
+}
+
+export type HistoryAction = "copy" | "view" | "mix";
+
+export interface HistoryEntry {
+  slug: string;
+  action: HistoryAction;
+  at: number;
+}
+
 export interface ArtistManifest {
   version: number;
   releasePrefix: string;
@@ -54,6 +103,7 @@ export interface ArtistManifest {
   artistsWithImage: number;
   shards: ArtistManifestShardMeta[];
   searchIndex: { path: string; entries: number };
+  styleIndex?: { path: string; entries?: number };
   generatedAt: string;
 }
 
@@ -69,6 +119,8 @@ export interface ArtistSearchHit {
   hasImage: boolean;
   /** Number of preview image variants available (e.g. 2 → p1 + p2). */
   variantCount?: number;
+  /** Known tag aliases merged client-side from aliases-index or shard data. */
+  aliases?: string[];
 }
 
 export interface SearchOptions {
@@ -84,6 +136,7 @@ export interface ArtistGalleryClient {
   /** Resolve an artist entry by slug or raw tag ("@dairi"). Returns null if unknown. */
   getArtist(slugOrTag: string): Promise<ArtistEntry | null>;
   loadSearchIndex(): Promise<ArtistSearchHit[]>;
+  loadStyleIndex(): Promise<StyleIndex | null>;
   /** Prefix + contains + alias ranking mirrors src/lib/stores/autocomplete.svelte.ts. */
   search(query: string, opts?: SearchOptions): Promise<ArtistSearchHit[]>;
   /** Clear all in-memory caches (next call will re-fetch). */

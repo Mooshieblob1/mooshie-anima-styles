@@ -18,6 +18,8 @@ There are no test, lint, or format commands configured. No CI workflows exist.
 ### Utility Scripts
 
 - `node scripts/gen-icons.mjs` — regenerates the favicons and the 600×600 square `og-image.png` social thumbnail in `public/` from `src/icons/icon.png` using sharp. Run manually after changing the source icon.
+- `node scripts/build-aliases.mjs` - fetches live artist shards (with local CSV fallback) and generates `src/lib/artist-gallery/aliases-index.ts` so alias search works offline/in-grid.
+- `node scripts/build-style-index.mjs` - analyzes `p1` AVIF previews via sharp to generate `public/style-index.json` (visual style facets and top-10 nearest-neighbor slugs per artist; default `--min-posts=500`, caches raw feature vectors under `.tmp/style-index-cache/`).
 
 ## Tech Stack
 
@@ -53,9 +55,16 @@ All gallery logic lives in `src/lib/artist-gallery/` as a self-contained, portab
 | `types.ts` | All TypeScript interfaces (mirrors Python build scripts' output shapes) |
 | `client.ts` | `createArtistGalleryClient()` — fetch-based data layer with in-memory caching |
 | `store.svelte.ts` | `ArtistGalleryStore` class — reactive state using Svelte 5 runes; singleton per manifest URL |
+| `tags.ts` | Copy tag formatting presets, weighted tag syntax, and `copyFormat` persistence |
+| `search.ts` | Search query parser supporting aliases, comma-separated lookups, prompt weight stripping, and `-exclude` terms |
+| `styles.ts` | Visual style facet metadata and lookup helpers over `public/style-index.json` |
+| `urlState.ts` | URL query parser and serializer for deep-linked queries, artists, mixes, packs, facets, and similarity views |
+| `aliases-index.ts` | Auto-generated slug-to-aliases map built by `scripts/build-aliases.mjs` |
 | `index.ts` | Barrel re-exports for the module |
-| `components/ArtistGalleryPage.svelte` | Main page component (~1200 lines) — search, sort, pagination, favourites, categories, infinite scroll |
-| `components/ArtistLightbox.svelte` | Full-screen image preview with zoom, keyboard nav, copy/insert actions |
+| `components/ArtistGalleryPage.svelte` | Main page component - search, sort, pagination, favourites, categories, mixer, style facets, recent history, URL sync |
+| `components/ArtistLightbox.svelte` | Full-screen image preview with zoom, keyboard nav, copy/share/mix actions, style facets, and similar styles |
+| `components/CopyFormatPopover.svelte` | Copy syntax preset and toggle popover (`@artist,`, `artist:`, NovelAI, Danbooru, bare) |
+| `components/StyleMixerBar.svelte` | Sticky bottom multi-artist blender with per-slot weights, locks, randomize roll, and share links |
 | `components/ArtistCard.svelte` | Standalone card component (used for external integrations; the gallery page inlines its own card rendering) |
 | `components/ArtistHoverPreview.svelte` | Tooltip-style preview for embedding in other apps |
 | `components/ColorPicker.svelte` | Custom HSV colour picker for favourite categories |
@@ -74,7 +83,9 @@ All gallery logic lives in `src/lib/artist-gallery/` as a self-contained, portab
 - **Light theme is implemented by inverting Tailwind's neutral scale** via CSS custom properties in `app.css` (`.light` class on `<html>`). The codebase authors all styles for dark mode, and light mode flips the palette. Don't add separate light-mode utility classes.
 - **No router** — it's a single page. The entire app mounts into `#app`.
 - **`a11y_label_has_associated_control` warning is suppressed** in `svelte.config.js`.
-- **Favourites and categories persist in `localStorage`** (`favourites`, `favCategories`, `theme`, `cardSliderVal`, `infiniteScroll` keys). Import/export uses a `{ version: 1, favourites, categories }` JSON shape.
+- **Favourites and state persist in `localStorage`** (`favourites`, `favCategories`, `favNotes`, `theme`, `cardSliderVal`, `cardStyle`, `infiniteScroll`, `globalVariant`, `variantOverrides`, `copyFormat`, `styleMixer`, `artistHistory` keys). Import/export uses a `{ version: 1, favourites, categories, notes }` JSON shape.
+- **Static auxiliary indices**: `public/style-index.json` (served next to the app and optional on failure) powers visual style facets and similar-artist lookups without modifying remote CDN manifests; `aliases-index.ts` supplies alias metadata for grid search.
+- **Local CDN proxy**: `vite.config.ts` proxies `/__cdn` to `https://cdn.mooshieblob.com` during local `dev`/`preview` (`App.svelte` uses `/__cdn/...` on `localhost`/`127.0.0.1` so index JSON fetches avoid production-origin CORS blocks while keeping production builds untouched).
 - **Image preloading**: a sliding window of ±4 pages (or lookahead batch in infinite scroll mode) preloads images into a `Map<string, HTMLImageElement>` cache.
 - **Uniqueness sort** uses a log-normal distribution (mu=5.5, sigma=1.8) with random jitter to surface "hidden gem" artists. The jitter regenerates each time the user clicks "Rotate".
 - **Keyboard hotkeys**: keys `4`–`0` snap card size to preset densities; any printable character auto-focuses the search bar. Both are suppressed inside inputs/textareas.

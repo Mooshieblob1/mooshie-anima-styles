@@ -1,3 +1,4 @@
+import { ALIASES_BY_SLUG } from "./aliases-index.js";
 import type {
   ArtistEntry,
   ArtistGalleryClient,
@@ -5,6 +6,7 @@ import type {
   ArtistSearchHit,
   ArtistShard,
   SearchOptions,
+  StyleIndex,
 } from "./types.js";
 
 const MANIFEST_CACHE_MS = 60_000;
@@ -23,9 +25,10 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
   let manifestAt = 0;
   const shardPromises = new Map<string, Promise<ArtistShard>>();
   let searchPromise: Promise<ArtistSearchHit[]> | null = null;
+  let styleIndexPromise: Promise<StyleIndex | null> | null = null;
   /** slug → shard bucket (populated from search index once loaded). */
   const slugToBucket = new Map<string, string>();
-  /** raw tag (lowercased) → slug. */
+  /** raw tag / alias (lowercased) → slug. */
   const tagToSlug = new Map<string, string>();
 
   function baseDir(): string {
@@ -88,9 +91,18 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
       baseDir() + manifest.searchIndex.path,
     ).then((hits) => {
       for (const h of hits) {
+        if (!h.aliases?.length && ALIASES_BY_SLUG[h.slug]) {
+          h.aliases = ALIASES_BY_SLUG[h.slug];
+        }
         slugToBucket.set(h.slug, h.shard);
         tagToSlug.set(h.tag.toLowerCase(), h.slug);
         tagToSlug.set(normalizeTag(h.tag), h.slug);
+        if (h.aliases?.length) {
+          for (const alias of h.aliases) {
+            tagToSlug.set(alias.toLowerCase(), h.slug);
+            tagToSlug.set(normalizeTag(alias), h.slug);
+          }
+        }
       }
       return hits;
     }).catch((err) => {
@@ -98,6 +110,28 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
       throw err;
     });
     return searchPromise;
+  }
+
+  async function loadStyleIndex(): Promise<StyleIndex | null> {
+    if (styleIndexPromise) return styleIndexPromise;
+    styleIndexPromise = (async () => {
+      try {
+        const manifest = await loadManifest();
+        let url = "";
+        if (manifest.styleIndex?.path) {
+          url = baseDir() + manifest.styleIndex.path;
+        } else if (typeof window !== "undefined") {
+          url = new URL("./style-index.json", window.location.href).href;
+        }
+        if (!url) return null;
+        const res = await fetchFn(url, { credentials: "omit" });
+        if (!res.ok) return null;
+        return (await res.json()) as StyleIndex;
+      } catch {
+        return null;
+      }
+    })();
+    return styleIndexPromise;
   }
 
   async function getArtist(slugOrTag: string): Promise<ArtistEntry | null> {
@@ -135,10 +169,15 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
     for (const h of hits) {
       if (requireImage && !h.hasImage) continue;
       const slugLower = h.slug.toLowerCase();
-      if (slugLower.startsWith(q)) {
+      const aliasNorms = (h.aliases ?? []).map(normalizeTag);
+      if (slugLower.startsWith(q) || aliasNorms.some((a) => a.startsWith(q))) {
         prefix.push(h);
         if (prefix.length >= limit && contains.length === 0) break;
-      } else if (slugLower.includes(q) || h.tag.toLowerCase().includes(q)) {
+      } else if (
+        slugLower.includes(q) ||
+        h.tag.toLowerCase().includes(q) ||
+        aliasNorms.some((a) => a.includes(q))
+      ) {
         if (contains.length < limit) contains.push(h);
       }
     }
@@ -151,6 +190,7 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
     manifestAt = 0;
     shardPromises.clear();
     searchPromise = null;
+    styleIndexPromise = null;
     slugToBucket.clear();
     tagToSlug.clear();
   }
@@ -161,6 +201,7 @@ export function createArtistGalleryClient(opts: ClientOptions): ArtistGalleryCli
     loadShard,
     getArtist,
     loadSearchIndex,
+    loadStyleIndex,
     search,
     invalidate,
   };

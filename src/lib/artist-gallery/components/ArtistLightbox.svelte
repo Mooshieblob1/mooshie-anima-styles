@@ -1,7 +1,14 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
-  import { formatCopiedTag } from "../tags.js";
-  import type { ArtistEntry } from "../types.js";
+  import { formatCopiedTag, type CopyFormatOptions } from "../tags.js";
+  import type { ArtistEntry, StyleFacetId, StyleFacetMeta } from "../types.js";
+
+  interface SimilarArtistHit {
+    slug: string;
+    tag: string;
+    thumbUrl: string;
+    postCount: number;
+  }
 
   interface Props {
     entry: ArtistEntry;
@@ -15,9 +22,49 @@
     /** Flip the open artist's preview image (p1 ↔ p2). */
     onflip?: () => void;
     zoom?: number;
+    copyFormat?: CopyFormatOptions;
+    inMixer?: boolean;
+    ontoggleMixer?: () => void;
+    onshare?: () => void;
+    oncopied?: () => void;
+    styleFacets?: StyleFacetMeta[];
+    onselectFacet?: (facet: StyleFacetId) => void;
+    similarHits?: SimilarArtistHit[];
+    onselectSimilar?: (slug: string) => void;
+    onexploreSimilar?: () => void;
   }
 
-  let { entry, onclose, oninsertTag, onprev, onnext, canFlip = false, onflip, zoom = $bindable(1) }: Props = $props();
+  let {
+    entry,
+    onclose,
+    oninsertTag,
+    onprev,
+    onnext,
+    canFlip = false,
+    onflip,
+    zoom = $bindable(1),
+    copyFormat,
+    inMixer = false,
+    ontoggleMixer,
+    onshare,
+    oncopied,
+    styleFacets = [],
+    onselectFacet,
+    similarHits = [],
+    onselectSimilar,
+    onexploreSimilar,
+  }: Props = $props();
+
+  let copiedConfirm = $state(false);
+  let shareConfirm = $state(false);
+  let copyTimer: number | null = null;
+  let shareTimer: number | null = null;
+
+  $effect(() => {
+    entry.slug;
+    copiedConfirm = false;
+    shareConfirm = false;
+  });
 
   /** Current variant inferred from the trailing -pN suffix of the imageId. */
   const currentVariant = $derived(entry.imageId.endsWith("-p2") ? 2 : 1);
@@ -69,10 +116,21 @@
 
   async function copyTag() {
     try {
-      await navigator.clipboard.writeText(formatCopiedTag(entry.tag));
+      await navigator.clipboard.writeText(formatCopiedTag(entry.tag, copyFormat));
+      copiedConfirm = true;
+      if (copyTimer !== null) window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(() => { copiedConfirm = false; }, 1500);
+      oncopied?.();
     } catch {
       // no-op; clipboard may be unavailable in some contexts
     }
+  }
+
+  function shareArtist() {
+    onshare?.();
+    shareConfirm = true;
+    if (shareTimer !== null) window.clearTimeout(shareTimer);
+    shareTimer = window.setTimeout(() => { shareConfirm = false; }, 1500);
   }
 </script>
 
@@ -131,75 +189,158 @@
           src={entry.imageUrl}
           alt={entry.tag}
           use:flipImage={{ slug: entry.slug, variant: currentVariant }}
-          class="block max-h-[78vh] max-w-[88vw] w-auto rounded-lg border border-neutral-800 object-contain shadow-2xl backface-hidden"
+          class="block {similarHits.length > 0 ? 'max-h-[68vh]' : 'max-h-[78vh]'} max-w-[88vw] w-auto rounded-lg border border-neutral-800 object-contain shadow-2xl backface-hidden"
         />
       </button>
     {:else}
       <div
-        class="flex aspect-3/4 h-[70vh] shrink-0 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-sm text-neutral-500"
+        class="flex aspect-3/4 h-[68vh] shrink-0 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-sm text-neutral-500"
       >
         no preview available
       </div>
     {/if}
 
     <div
-      class="w-full shrink-0 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-900/90 px-4 py-3"
+      class="w-full shrink-0 flex flex-col gap-2.5 rounded-lg border border-neutral-800 bg-neutral-900/95 px-4 py-3"
     >
-      <div class="min-w-0 flex-1">
-        <a
-          href="https://danbooru.donmai.us/artists/show_or_new?name={encodeURIComponent(entry.tag.replace(/^@/, ''))}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="block truncate text-base font-medium text-[var(--accent-ink)] hover:underline"
-        >
-          {displayTag(entry.tag)}
-        </a>
-        <div class="mt-0.5 text-xs text-neutral-500">
-          {displayPostCount(entry)} posts
-          {#if entry.aliases.length > 0}
-            · aliases: {entry.aliases.map((a) => a.replace(/^@/, "")).join(", ")}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <a
+            href="https://danbooru.donmai.us/artists/show_or_new?name={encodeURIComponent(entry.tag.replace(/^@/, ''))}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="block truncate text-base font-medium text-[var(--accent-ink)] hover:underline"
+          >
+            {displayTag(entry.tag)}
+          </a>
+          <div class="mt-0.5 text-xs text-neutral-500">
+            {displayPostCount(entry)} posts
+            {#if entry.aliases.length > 0}
+              · aliases: {entry.aliases.map((a) => a.replace(/^@/, "")).join(", ")}
+            {/if}
+          </div>
+          {#if styleFacets.length > 0}
+            <div class="mt-1.5 flex flex-wrap gap-1">
+              {#each styleFacets as facet (facet.id)}
+                <button
+                  type="button"
+                  onclick={() => onselectFacet?.(facet.id)}
+                  title="{facet.description} — filter gallery by {facet.label}"
+                  class="rounded-full border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-accent-500 hover:text-[var(--accent-ink)]"
+                >
+                  {facet.label}
+                </button>
+              {/each}
+            </div>
           {/if}
         </div>
-      </div>
-      <div class="flex shrink-0 gap-2">
-        {#if canFlip}
+        <div class="flex shrink-0 flex-wrap gap-2">
+          {#if canFlip}
+            <button
+              type="button"
+              class="flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-indigo-500 hover:bg-neutral-700"
+              onclick={onflip}
+              title="Switch preview image"
+              aria-label="Switch preview image"
+            >
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true">
+                <path d="M4 4h7V2l3 3-3 3V6H4V4zm8 8H5v2l-3-3 3-3v2h7v2z" />
+              </svg>
+              Image {currentVariant}
+            </button>
+          {/if}
+          {#if ontoggleMixer}
+            <button
+              type="button"
+              onclick={ontoggleMixer}
+              class="rounded-md border px-3 py-1.5 text-xs font-medium transition-colors {inMixer
+                ? 'border-accent-500 bg-[var(--rail-active-bg)] text-[var(--accent-ink)]'
+                : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
+            >
+              {inMixer ? "✓ In Mix" : "+ Mix"}
+            </button>
+          {/if}
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-indigo-500 hover:bg-neutral-700"
-            onclick={onflip}
-            title="Switch preview image"
-            aria-label="Switch preview image"
+            class="rounded-md border px-3 py-1.5 text-xs transition-colors {copiedConfirm
+              ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
+              : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-indigo-500 hover:bg-neutral-700'}"
+            onclick={copyTag}
           >
-            <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true">
-              <path d="M4 4h7V2l3 3-3 3V6H4V4zm8 8H5v2l-3-3 3-3v2h7v2z" />
-            </svg>
-            Image {currentVariant}
+            {copiedConfirm ? "Copied!" : "Copy tag"}
           </button>
-        {/if}
-        <button
-          type="button"
-          class="rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-indigo-500 hover:bg-neutral-700"
-          onclick={copyTag}
-        >
-          Copy tag
-        </button>
-        {#if oninsertTag}
+          {#if onshare}
+            <button
+              type="button"
+              class="rounded-md border px-3 py-1.5 text-xs transition-colors {shareConfirm
+                ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
+                : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
+              onclick={shareArtist}
+            >
+              {shareConfirm ? "Link copied!" : "Share"}
+            </button>
+          {/if}
+          {#if oninsertTag}
+            <button
+              type="button"
+              class="rounded-md bg-accent-500 px-3 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-accent-400"
+              onclick={() => oninsertTag?.(formatCopiedTag(entry.tag, copyFormat))}
+            >
+              Insert into prompt
+            </button>
+          {/if}
           <button
             type="button"
-            class="rounded-md bg-accent-500 px-3 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-accent-400"
-            onclick={() => oninsertTag?.(formatCopiedTag(entry.tag))}
+            class="rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-neutral-500"
+            onclick={onclose}
           >
-            Insert into prompt
+            Close
           </button>
-        {/if}
-        <button
-          type="button"
-          class="rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-neutral-500"
-          onclick={onclose}
-        >
-          Close
-        </button>
+        </div>
       </div>
+
+      {#if similarHits.length > 0}
+        <div class="border-t border-neutral-800 pt-2">
+          <div class="mb-1.5 flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              Similar styles
+            </span>
+            {#if onexploreSimilar}
+              <button
+                type="button"
+                onclick={onexploreSimilar}
+                class="text-[11px] font-medium text-[var(--accent-ink)] transition-colors hover:text-accent-400 hover:underline"
+              >
+                Explore in grid →
+              </button>
+            {/if}
+          </div>
+          <div class="flex gap-2 overflow-x-auto pb-1">
+            {#each similarHits as sim (sim.slug)}
+              <button
+                type="button"
+                onclick={() => onselectSimilar?.(sim.slug)}
+                title="{displayTag(sim.tag)} ({sim.postCount.toLocaleString()} posts)"
+                class="group w-16 shrink-0 overflow-hidden rounded-md border border-neutral-800 bg-neutral-950 text-left transition-colors hover:border-accent-500 focus:outline-none focus:ring-1 focus:ring-accent-500"
+              >
+                <div class="aspect-3/4 w-full bg-neutral-800">
+                  {#if sim.thumbUrl}
+                    <img
+                      src={sim.thumbUrl}
+                      alt={sim.tag}
+                      loading="lazy"
+                      class="h-full w-full object-cover"
+                    />
+                  {/if}
+                </div>
+                <div class="truncate px-1 py-0.5 text-[10px] text-neutral-300 group-hover:text-[var(--accent-ink)]">
+                  {displayTag(sim.tag)}
+                </div>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 </div>
