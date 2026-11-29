@@ -1,10 +1,36 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { createArtistGalleryStore } from "../store.svelte.js";
-  import { formatCopiedTag } from "../tags.js";
-  import type { ArtistEntry, ArtistSearchHit } from "../types.js";
+  import { parseSearchQuery, matchesSearchQuery } from "../search.js";
+  import { STYLE_FACETS, STYLE_FACET_MAP, entryFacetIds, entrySimilarSlugs } from "../styles.js";
+  import {
+    formatCopiedTag,
+    formatStyleMix,
+    loadCopyFormat,
+    saveCopyFormat,
+    type CopyFormatOptions,
+  } from "../tags.js";
+  import {
+    buildShareUrl,
+    buildUrlSearch,
+    parseUrlState,
+    type PostCountFilter,
+    type SortDir,
+    type SortField,
+  } from "../urlState.js";
+  import type {
+    ArtistEntry,
+    ArtistSearchHit,
+    HistoryAction,
+    HistoryEntry,
+    MixerItem,
+    StyleFacetId,
+    StyleIndex,
+  } from "../types.js";
   import ArtistLightbox from "./ArtistLightbox.svelte";
   import ColorPicker from "./ColorPicker.svelte";
+  import CopyFormatPopover from "./CopyFormatPopover.svelte";
+  import StyleMixerBar from "./StyleMixerBar.svelte";
 
   interface Props {
     manifestUrl: string;
@@ -16,11 +42,18 @@
 
   const store = createArtistGalleryStore(manifestUrl);
 
-  type SortField = "postCount" | "name" | "uniqueness";
-  type SortDir = "asc" | "desc";
-  type PostCountFilter = "over50" | "all";
   type PageSize = 25 | 50 | 100;
   type CardStyle = "gallery" | "index";
+
+  function readStoredJson<T>(key: string, fallback: T): T {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Uniqueness scoring
@@ -69,6 +102,12 @@
   let allLoading = $state(false);
   let allError = $state<string | null>(null);
 
+  const hitBySlug = $derived.by(() => {
+    const map = new Map<string, ArtistSearchHit>();
+    for (const hit of allEntries) map.set(hit.slug, hit);
+    return map;
+  });
+
   // True number of distinct artists, de-duplicated by slug. Derived from the
   // loaded index so it self-corrects (the raw manifest count includes a handful
   // of duplicate slugs); falls back to the manifest count before data loads.
@@ -89,7 +128,6 @@
   let activeIndex = $state(-1);
   let lightboxZoom = $state(1);
   let queryInput = $state("");
-  let searchDebounce: number | null = null;
   let pageJumpInput = $state("");
   let infiniteScroll = $state(localStorage.getItem("infiniteScroll") === "true");
   let infiniteCount = $state(50);
@@ -116,7 +154,7 @@
   // ---------------------------------------------------------------------------
   // Favourites
   // ---------------------------------------------------------------------------
-  let favouritesList = $state<string[]>(JSON.parse(localStorage.getItem("favourites") || "[]"));
+  let favouritesList = $state<string[]>(readStoredJson<string[]>("favourites", []));
   const favourites = $derived(new Set(favouritesList));
   let showFavouritesOnly = $state(false);
   let cardAnimKey = $state(0);
@@ -126,6 +164,104 @@
   });
 
   // ---------------------------------------------------------------------------
+  // Copy format, Style Mixer, Recent History, Visual Style Index & URL State
+  // ---------------------------------------------------------------------------
+  let copyFormat = $state<CopyFormatOptions>(loadCopyFormat());
+  let showCopyFormat = $state(false);
+  let copyFormatPos = $state({ top: 64, left: 16 });
+
+  $effect(() => {
+    saveCopyFormat(copyFormat);
+  });
+
+  function shortCopyFormatLabel(opts: CopyFormatOptions): string {
+    if (opts.preset === "novelai") return "NovelAI";
+    const body = opts.underscores ? "tag_name" : "tag";
+    return `${opts.prefix}${body}${opts.trailingComma ? "," : ""}`;
+  }
+
+  function openCopyFormatMenu(e: MouseEvent) {
+    e.stopPropagation();
+    closeCatMenu();
+    saveNote();
+    if (showCopyFormat) {
+      showCopyFormat = false;
+      return;
+    }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    copyFormatPos = { top: rect.bottom + 6, left: rect.left };
+    showCopyFormat = true;
+  }
+
+  const storedMixerRaw = readStoredJson<unknown>("styleMixer", []);
+  let mixerItems = $state<MixerItem[]>(
+    Array.isArray(storedMixerRaw)
+      ? storedMixerRaw
+          .filter(
+            (m): m is MixerItem =>
+              typeof m === "object" &&
+              m !== null &&
+              typeof (m as MixerItem).slug === "string" &&
+              typeof (m as MixerItem).tag === "string",
+          )
+          .slice(0, 24)
+          .map((m) => ({
+            slug: m.slug,
+            tag: m.tag,
+            weight: Number.isFinite(Number(m.weight))
+              ? Math.max(0.2, Math.min(2.5, Math.round(Number(m.weight) * 10) / 10))
+              : 1,
+            locked: Boolean(m.locked),
+          }))
+      : [],
+  );
+  const mixerSlugs = $derived(new Set(mixerItems.map((m) => m.slug)));
+  let mixerOpen = $state(false);
+  let mixerCollapsed = $state(false);
+  let mixerCopied = $state(false);
+  let mixerShared = $state(false);
+  let mixerCopyTimer: number | null = null;
+  let mixerShareTimer: number | null = null;
+
+  $effect(() => {
+    localStorage.setItem("styleMixer", JSON.stringify(mixerItems));
+  });
+
+  const storedHistoryRaw = readStoredJson<unknown>("artistHistory", []);
+  let historyList = $state<HistoryEntry[]>(
+    Array.isArray(storedHistoryRaw)
+      ? storedHistoryRaw
+          .filter(
+            (h): h is HistoryEntry =>
+              typeof h === "object" &&
+              h !== null &&
+              typeof (h as HistoryEntry).slug === "string" &&
+              typeof (h as HistoryEntry).at === "number",
+          )
+          .slice(0, 60)
+      : [],
+  );
+  let showRecentOnly = $state(false);
+
+  $effect(() => {
+    localStorage.setItem("artistHistory", JSON.stringify(historyList));
+  });
+
+  function recordHistory(slug: string, action: HistoryAction) {
+    if (!slug) return;
+    historyList = [{ slug, action, at: Date.now() }, ...historyList.filter((h) => h.slug !== slug)].slice(0, 60);
+  }
+
+  let styleIndex = $state<StyleIndex | null>(null);
+  let selectedFacets = $state<StyleFacetId[]>([]);
+  let showStyleBar = $state(false);
+  let similarSourceSlug = $state<string | null>(null);
+  let sharedPackSlugs = $state<string[] | null>(null);
+  let packShareCopied = $state(false);
+  let packShareTimer: number | null = null;
+  let urlInitialized = $state(false);
+
+  // ---------------------------------------------------------------------------
   // Preview image variant — global default + per-card override.
   // Only meaningful for artists with variantCount >= 2 (p1 + p2). The effective
   // variant for a card is its override (if any), otherwise the global default;
@@ -133,7 +269,7 @@
   // ---------------------------------------------------------------------------
   let globalVariant = $state<1 | 2>(localStorage.getItem("globalVariant") === "2" ? 2 : 1);
   let variantOverrides = $state<Record<string, 1 | 2>>(
-    JSON.parse(localStorage.getItem("variantOverrides") || "{}")
+    readStoredJson<Record<string, 1 | 2>>("variantOverrides", {})
   );
 
   $effect(() => {
@@ -251,11 +387,247 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Style Mixer actions
+  // ---------------------------------------------------------------------------
+  function toggleMixerDrawer() {
+    if (mixerItems.length === 0) {
+      mixerOpen = !mixerOpen;
+      if (mixerOpen) mixerCollapsed = false;
+      return;
+    }
+    if (!mixerOpen) {
+      mixerOpen = true;
+      mixerCollapsed = false;
+    } else {
+      mixerCollapsed = !mixerCollapsed;
+    }
+  }
+
+  function toggleMixerHit(hit: Pick<ArtistSearchHit, "slug" | "tag">, e?: MouseEvent) {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (mixerSlugs.has(hit.slug)) {
+      mixerItems = mixerItems.filter((m) => m.slug !== hit.slug);
+      return;
+    }
+    if (mixerItems.length >= 24) return;
+    mixerItems = [...mixerItems, { slug: hit.slug, tag: hit.tag, weight: 1, locked: false }];
+    mixerOpen = true;
+    mixerCollapsed = false;
+    recordHistory(hit.slug, "mix");
+  }
+
+  function updateMixerWeight(slug: string, weight: number) {
+    const clamped = Math.max(0.2, Math.min(2.5, Math.round(weight * 10) / 10));
+    mixerItems = mixerItems.map((m) => (m.slug === slug ? { ...m, weight: clamped } : m));
+  }
+
+  function toggleMixerLock(slug: string) {
+    mixerItems = mixerItems.map((m) => (m.slug === slug ? { ...m, locked: !m.locked } : m));
+  }
+
+  function removeFromMixer(slug: string) {
+    mixerItems = mixerItems.filter((m) => m.slug !== slug);
+  }
+
+  function clearMixer() {
+    mixerItems = [];
+  }
+
+  function pickRandomUnused(pool: ArtistSearchHit[], used: Set<string>): ArtistSearchHit | null {
+    const eligible = pool.filter((h) => !used.has(h.slug) && h.hasImage);
+    if (eligible.length === 0) return null;
+    return eligible[Math.floor(Math.random() * eligible.length)];
+  }
+
+  function randomizeMixer() {
+    const primaryPool = sortedEntries.length > 0 ? sortedEntries : allEntries;
+    const fallbackPool = allEntries;
+    if (primaryPool.length === 0 && fallbackPool.length === 0) return;
+
+    if (mixerItems.length === 0) {
+      const used = new Set<string>();
+      const picked: MixerItem[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const hit = pickRandomUnused(primaryPool, used) ?? pickRandomUnused(fallbackPool, used);
+        if (!hit) break;
+        used.add(hit.slug);
+        picked.push({ slug: hit.slug, tag: hit.tag, weight: 1, locked: false });
+      }
+      mixerItems = picked;
+      mixerOpen = true;
+      mixerCollapsed = false;
+      return;
+    }
+
+    const used = new Set(mixerItems.filter((m) => m.locked).map((m) => m.slug));
+    mixerItems = mixerItems.map((item) => {
+      if (item.locked) return item;
+      const replacement =
+        pickRandomUnused(primaryPool, used) ?? pickRandomUnused(fallbackPool, used);
+      if (!replacement) return item;
+      used.add(replacement.slug);
+      return { slug: replacement.slug, tag: replacement.tag, weight: 1, locked: false };
+    });
+  }
+
+  async function copyMixer() {
+    const text = formatStyleMix(mixerItems, copyFormat);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      for (const item of [...mixerItems].reverse()) {
+        recordHistory(item.slug, "mix");
+      }
+      mixerCopied = true;
+      if (mixerCopyTimer !== null) window.clearTimeout(mixerCopyTimer);
+      mixerCopyTimer = window.setTimeout(() => { mixerCopied = false; }, 1500);
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  async function shareMixer() {
+    if (mixerItems.length === 0) return;
+    const url = buildShareUrl({
+      mix: mixerItems.map((m) => ({ slug: m.slug, weight: m.weight })),
+    });
+    try {
+      await navigator.clipboard.writeText(url);
+      mixerShared = true;
+      if (mixerShareTimer !== null) window.clearTimeout(mixerShareTimer);
+      mixerShareTimer = window.setTimeout(() => { mixerShared = false; }, 1500);
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  function addResultsToMixer() {
+    const next = [...mixerItems];
+    const seen = new Set(next.map((m) => m.slug));
+    for (const hit of sortedEntries.slice(0, 8)) {
+      if (next.length >= 24) break;
+      if (seen.has(hit.slug)) continue;
+      seen.add(hit.slug);
+      next.push({ slug: hit.slug, tag: hit.tag, weight: 1, locked: false });
+      recordHistory(hit.slug, "mix");
+    }
+    mixerItems = next;
+    mixerOpen = true;
+    mixerCollapsed = false;
+  }
+
+  async function shareArtistUrl(slug: string) {
+    try {
+      await navigator.clipboard.writeText(buildShareUrl({ artist: slug }));
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  async function sharePackUrl() {
+    const slugs = activeCategoryId
+      ? categories.find((c) => c.id === activeCategoryId)?.slugs ?? []
+      : favouritesList;
+    if (slugs.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(buildShareUrl({ pack: slugs }));
+      packShareCopied = true;
+      if (packShareTimer !== null) window.clearTimeout(packShareTimer);
+      packShareTimer = window.setTimeout(() => { packShareCopied = false; }, 1500);
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  function saveSharedPackToFavourites() {
+    if (!sharedPackSlugs?.length) return;
+    const merged = new Set(favouritesList);
+    for (const slug of sharedPackSlugs) {
+      if (hitBySlug.has(slug)) merged.add(slug);
+    }
+    favouritesList = [...merged];
+  }
+
+  function addSharedPackToMixer() {
+    if (!sharedPackSlugs?.length) return;
+    const next = [...mixerItems];
+    const seen = new Set(next.map((m) => m.slug));
+    for (const slug of sharedPackSlugs) {
+      if (next.length >= 24) break;
+      if (seen.has(slug)) continue;
+      const hit = hitBySlug.get(slug);
+      if (!hit) continue;
+      seen.add(slug);
+      next.push({ slug: hit.slug, tag: hit.tag, weight: 1, locked: false });
+      recordHistory(hit.slug, "mix");
+    }
+    mixerItems = next;
+    mixerOpen = true;
+    mixerCollapsed = false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scope switching helpers
+  // ---------------------------------------------------------------------------
+  function selectAllScope() {
+    showFavouritesOnly = false;
+    activeCategoryId = null;
+    showRecentOnly = false;
+    similarSourceSlug = null;
+    sharedPackSlugs = null;
+    cardAnimKey++;
+    currentPage = 1;
+  }
+
+  function toggleFavouritesScope() {
+    const next = !showFavouritesOnly;
+    showFavouritesOnly = next;
+    activeCategoryId = null;
+    showRecentOnly = false;
+    similarSourceSlug = null;
+    sharedPackSlugs = null;
+    cardAnimKey++;
+    currentPage = 1;
+  }
+
+  function toggleRecentScope() {
+    const next = !showRecentOnly;
+    showRecentOnly = next;
+    showFavouritesOnly = false;
+    activeCategoryId = null;
+    similarSourceSlug = null;
+    sharedPackSlugs = null;
+    cardAnimKey++;
+    currentPage = 1;
+  }
+
+  function selectCategoryScope(catId: string) {
+    activeCategoryId = activeCategoryId === catId ? null : catId;
+    showFavouritesOnly = false;
+    showRecentOnly = false;
+    similarSourceSlug = null;
+    sharedPackSlugs = null;
+    cardAnimKey++;
+    currentPage = 1;
+  }
+
+  function toggleFacet(facetId: StyleFacetId) {
+    if (selectedFacets.includes(facetId)) {
+      selectedFacets = selectedFacets.filter((f) => f !== facetId);
+    } else {
+      selectedFacets = [...selectedFacets, facetId];
+    }
+    cardAnimKey++;
+    currentPage = 1;
+  }
+
+  // ---------------------------------------------------------------------------
   // Favourite notes — personal annotations keyed by slug (e.g. the name an
   // artist is known by on social platforms, which often differs from their
   // Danbooru tag).
   // ---------------------------------------------------------------------------
-  let notes = $state<Record<string, string>>(JSON.parse(localStorage.getItem("favNotes") || "{}"));
+  let notes = $state<Record<string, string>>(readStoredJson<Record<string, string>>("favNotes", {}));
   let noteEditSlug = $state<string | null>(null);
   let noteEditPos = $state({ top: 0, left: 0 });
   let noteDraft = $state("");
@@ -270,6 +642,7 @@
     noteDraft = notes[slug] ?? "";
     noteEditSlug = slug;
     catMenuSlug = null;
+    showCopyFormat = false;
   }
 
   function saveNote() {
@@ -293,7 +666,7 @@
   type FavCategory = { id: string; name: string; color: string; slugs: string[] };
 
   const PRESET_COLORS = ["#818cf8","#f472b6","#34d399","#fbbf24","#60a5fa","#f87171","#a78bfa","#2dd4bf"];
-  let categories = $state<FavCategory[]>(JSON.parse(localStorage.getItem("favCategories") || "[]"));
+  let categories = $state<FavCategory[]>(readStoredJson<FavCategory[]>("favCategories", []));
   let activeCategoryId = $state<string | null>(null);
   let showCategoryManager = $state(false);
   let catMenuSlug = $state<string | null>(null);
@@ -347,6 +720,7 @@
   function openCatMenu(slug: string, e: MouseEvent) {
     e.stopPropagation();
     saveNote();
+    showCopyFormat = false;
     if (catMenuSlug === slug) { catMenuSlug = null; return; }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     catMenuPos = { top: rect.bottom + 4, left: rect.left };
@@ -374,8 +748,7 @@
     const scope = activeCategoryId
       ? categories.find(c => c.id === activeCategoryId)?.slugs ?? []
       : favouritesList;
-    const slugToTag = new Map(allEntries.map(e => [e.slug, e.tag.replace(/^@/, "")]));
-    const lines = scope.map(s => slugToTag.get(s) ?? s);
+    const lines = scope.map(s => (hitBySlug.get(s)?.tag ?? s).replace(/^@/, ""));
     if (lines.length === 0) return;
     const filenameScope = activeCategoryId
       ? (categories.find(c => c.id === activeCategoryId)?.name ?? "category").replace(/[^a-z0-9_-]+/gi, "_")
@@ -418,19 +791,108 @@
     reader.readAsText(file);
   }
 
+  function applyUrlState(search: string) {
+    const parsed = parseUrlState(search);
+    if (parsed.q !== undefined) queryInput = parsed.q;
+    if (parsed.sort) sortField = parsed.sort;
+    if (parsed.dir) sortDir = parsed.dir;
+    if (parsed.posts) postCountFilter = parsed.posts;
+    if (parsed.styles?.length) {
+      selectedFacets = parsed.styles;
+      if (styleIndex) showStyleBar = true;
+    }
+    if (parsed.similar) {
+      similarSourceSlug = parsed.similar;
+      showFavouritesOnly = false;
+      activeCategoryId = null;
+      showRecentOnly = false;
+      sharedPackSlugs = null;
+    } else if (parsed.pack?.length) {
+      sharedPackSlugs = parsed.pack;
+      showFavouritesOnly = false;
+      activeCategoryId = null;
+      showRecentOnly = false;
+      similarSourceSlug = null;
+    }
+    if (parsed.mix?.length) {
+      const hydrated: MixerItem[] = [];
+      for (const item of parsed.mix) {
+        const hit = hitBySlug.get(item.slug);
+        if (!hit) continue;
+        hydrated.push({ slug: hit.slug, tag: hit.tag, weight: item.weight, locked: false });
+      }
+      if (hydrated.length > 0) {
+        mixerItems = hydrated;
+        mixerOpen = true;
+        mixerCollapsed = false;
+      }
+    }
+    return parsed.artist;
+  }
+
   onMount(() => {
     store.init().then(async () => {
       allLoading = true;
       allError = null;
       try {
-        allEntries = await store.client.loadSearchIndex();
+        const [entries, sIndex] = await Promise.all([
+          store.client.loadSearchIndex(),
+          store.client.loadStyleIndex(),
+        ]);
+        allEntries = entries;
+        styleIndex = sIndex;
         uniquenessJitter = generateJitter(allEntries.length);
+
+        const initialArtist = applyUrlState(window.location.search);
+        urlInitialized = true;
+        if (initialArtist) {
+          void openHit(initialArtist);
+        }
       } catch (err) {
         allError = err instanceof Error ? err.message : String(err);
       } finally {
         allLoading = false;
       }
     });
+  });
+
+  onMount(() => {
+    const onPopState = () => {
+      if (!urlInitialized) return;
+      const parsed = parseUrlState(window.location.search);
+      queryInput = parsed.q ?? "";
+      sortField = parsed.sort ?? "postCount";
+      sortDir = parsed.dir ?? "desc";
+      postCountFilter = parsed.posts ?? "over50";
+      selectedFacets = parsed.styles ?? [];
+      similarSourceSlug = parsed.similar ?? null;
+      sharedPackSlugs = parsed.pack ?? null;
+
+      if (parsed.artist) {
+        if (active?.slug !== parsed.artist) void openHit(parsed.artist);
+      } else if (active) {
+        closeLightbox();
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  });
+
+  $effect(() => {
+    if (!urlInitialized) return;
+    const nextSearch = buildUrlSearch({
+      q: queryInput.trim() ? queryInput : undefined,
+      sort: sortField,
+      dir: sortDir,
+      posts: postCountFilter,
+      styles: selectedFacets,
+      similar: similarSourceSlug ?? undefined,
+      pack: sharedPackSlugs ?? undefined,
+      artist: active?.slug,
+    });
+    if (window.location.search !== nextSearch) {
+      window.history.replaceState(null, "", `${window.location.pathname}${nextSearch}`);
+    }
   });
 
   onMount(() => {
@@ -442,14 +904,15 @@
 
   // Keyboard hotkeys: 4–0 snap the card-size slider to 7 evenly-spaced
   // densities (4 = biggest cards / fewest per row, 0 = smallest / most).
-  // Ignored while typing in an input/textarea/contenteditable or when a
-  // modifier key is held.
+  // Ignored while typing in an input/textarea/contenteditable, when a
+  // modifier key is held, or while a modal/popover is open.
   const SIZE_HOTKEYS: Record<string, number> = {
     "4": 100, "5": 84, "6": 68, "7": 52, "8": 36, "9": 18, "0": 0,
   };
   onMount(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (active !== null || showCategoryManager || showGenInfo || showCopyFormat || noteEditSlug !== null) return;
       const target = e.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -472,8 +935,6 @@
 
   let searchInputEl = $state<HTMLInputElement | null>(null);
 
-
-
   function onSearchInput(value: string) {
     queryInput = value;
     currentPage = 1;
@@ -493,15 +954,27 @@
   async function openHit(slug: string, index = -1) {
     // Open the modal immediately with data already in the search index,
     // so the image and tag are visible without waiting for the shard fetch.
-    const hit = allEntries.find(e => e.slug === slug);
+    const hit = hitBySlug.get(slug) ?? allEntries.find(e => e.slug === slug);
+    const resolvedIndex = index >= 0 ? index : visibleEntries.findIndex(e => e.slug === slug);
     const variant = hit ? effectiveVariant(hit) : 1;
     if (hit && store.manifest) {
       const imageId = withVariant(hit.imageId, variant);
       const imageUrl = hit.hasImage && hit.imageId
         ? `${store.manifest.imageBaseUrl}/${store.manifest.releasePrefix}/images/${imageId}.avif`
         : "";
-      active = { tag: hit.tag, slug: hit.slug, imageId, imageUrl, objectKey: "", postCount: hit.postCount, belowThreshold: hit.belowThreshold, aliases: [], hasImage: hit.hasImage };
-      activeIndex = index;
+      active = {
+        tag: hit.tag,
+        slug: hit.slug,
+        imageId,
+        imageUrl,
+        objectKey: "",
+        postCount: hit.postCount,
+        belowThreshold: hit.belowThreshold,
+        aliases: hit.aliases ?? [],
+        hasImage: hit.hasImage,
+      };
+      activeIndex = resolvedIndex;
+      recordHistory(hit.slug, "view");
     }
     // Fetch full entry (for aliases + the variant's full image) in background.
     store.openArtist(slug).then(() => {
@@ -512,6 +985,7 @@
 
   async function navigateTo(index: number) {
     const entries = visibleEntries;
+    if (entries.length === 0) return;
     const clamped = Math.max(0, Math.min(entries.length - 1, index));
     await openHit(entries[clamped].slug, clamped);
   }
@@ -526,8 +1000,32 @@
   const activeCanFlip = $derived.by(() => {
     const a = active;
     if (!a) return false;
-    const hit = allEntries.find((e) => e.slug === a.slug);
+    const hit = hitBySlug.get(a.slug);
     return !!hit && hasVariants(hit);
+  });
+
+  const activeStyleFacets = $derived.by(() => {
+    if (!active || !styleIndex) return [];
+    return entryFacetIds(styleIndex, active.slug)
+      .map((id) => STYLE_FACET_MAP[id])
+      .filter(Boolean);
+  });
+
+  const activeSimilarHits = $derived.by(() => {
+    if (!active || !styleIndex) return [];
+    const slugs = entrySimilarSlugs(styleIndex, active.slug);
+    const out: Array<{ slug: string; tag: string; thumbUrl: string; postCount: number }> = [];
+    for (const slug of slugs) {
+      const hit = hitBySlug.get(slug);
+      if (!hit) continue;
+      out.push({
+        slug: hit.slug,
+        tag: hit.tag,
+        thumbUrl: thumbUrl(hit),
+        postCount: hit.postCount,
+      });
+    }
+    return out;
   });
 
   /**
@@ -538,7 +1036,7 @@
   function flipActiveVariant() {
     const a = active;
     if (!a) return;
-    const hit = allEntries.find((e) => e.slug === a.slug);
+    const hit = hitBySlug.get(a.slug);
     if (!hit || !hasVariants(hit) || !store.manifest) return;
     const nextV: 1 | 2 = effectiveVariant(hit) === 1 ? 2 : 1;
     setVariant(a.slug, nextV);
@@ -559,6 +1057,11 @@
     return `${store.manifest.imageBaseUrl}/${store.manifest.releasePrefix}/images/${imageId}.avif`;
   }
 
+  function thumbUrlBySlug(slug: string): string {
+    const hit = hitBySlug.get(slug);
+    return hit ? thumbUrl(hit) : "";
+  }
+
   function formatCount(n: number, belowThreshold = false): string {
     if (belowThreshold) return "≤50";
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -571,11 +1074,18 @@
   }
 
   let copiedSlug = $state<string | null>(null);
+  let copiedSlugTimer: number | null = null;
 
   async function copyTag(tag: string, slug: string) {
-    await navigator.clipboard.writeText(formatCopiedTag(tag));
-    copiedSlug = slug;
-    window.setTimeout(() => { copiedSlug = null; }, 1500);
+    try {
+      await navigator.clipboard.writeText(formatCopiedTag(tag, copyFormat));
+      recordHistory(slug, "copy");
+      copiedSlug = slug;
+      if (copiedSlugTimer !== null) window.clearTimeout(copiedSlugTimer);
+      copiedSlugTimer = window.setTimeout(() => { copiedSlug = null; }, 1500);
+    } catch {
+      // Clipboard may be unavailable
+    }
   }
 
   let scrollContainer = $state<HTMLDivElement | null>(null);
@@ -643,40 +1153,90 @@
     });
   }
 
-  const sortedEntries = $derived.by(() => {
-    let entries: typeof allEntries;
-    if (sortField === "uniqueness") {
-      const jitter = uniquenessJitter;
-      entries = [...allEntries]
-        .map((e, i) => ({ e, score: baseUniqueness(e) * (jitter[i] ?? 1) }))
-        .sort((a, b) => b.score - a.score)
-        .map((x) => x.e);
+  const parsedQuery = $derived(parseSearchQuery(queryInput));
+
+  const filteredResult = $derived.by(() => {
+    const aliasMap = new Map<string, string>();
+    let entries: ArtistSearchHit[];
+
+    const preserveOrder = Boolean(similarSourceSlug && styleIndex) || showRecentOnly;
+
+    if (similarSourceSlug && styleIndex) {
+      const orderedSlugs = [similarSourceSlug, ...entrySimilarSlugs(styleIndex, similarSourceSlug)];
+      entries = orderedSlugs
+        .map((s) => hitBySlug.get(s))
+        .filter((h): h is ArtistSearchHit => Boolean(h));
+    } else if (sharedPackSlugs) {
+      entries = sharedPackSlugs
+        .map((s) => hitBySlug.get(s))
+        .filter((h): h is ArtistSearchHit => Boolean(h));
+    } else if (showRecentOnly) {
+      entries = historyList
+        .map((h) => hitBySlug.get(h.slug))
+        .filter((h): h is ArtistSearchHit => Boolean(h));
+    } else if (activeCategoryId) {
+      const catSlugs = new Set(categories.find((c) => c.id === activeCategoryId)?.slugs ?? []);
+      entries = allEntries.filter((e) => catSlugs.has(e.slug));
+    } else if (showFavouritesOnly) {
+      entries = allEntries.filter((e) => favourites.has(e.slug));
     } else {
-      const dir = sortDir === "asc" ? 1 : -1;
-      entries = [...allEntries].sort((a, b) =>
-        sortField === "name"
-          ? a.slug.localeCompare(b.slug) * dir
-          : (sortablePostCount(a) - sortablePostCount(b)) * dir || Number(a.belowThreshold) - Number(b.belowThreshold),
-      );
+      entries = allEntries;
     }
-    const q = queryInput.trim().toLowerCase();
-    if (q) {
-      entries = entries.filter(e =>
-        e.slug.includes(q) ||
-        e.tag.toLowerCase().replace(/_/g, " ").includes(q) ||
-        (notes[e.slug]?.toLowerCase().includes(q) ?? false)
-      );
+
+    if (!preserveOrder) {
+      if (sortField === "uniqueness") {
+        const jitter = uniquenessJitter;
+        const indexMap = new Map<string, number>();
+        allEntries.forEach((e, i) => indexMap.set(e.slug, i));
+        entries = [...entries]
+          .map((e) => {
+            const idx = indexMap.get(e.slug) ?? 0;
+            return { e, score: baseUniqueness(e) * (jitter[idx] ?? 1) };
+          })
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.e);
+      } else {
+        const dir = sortDir === "asc" ? 1 : -1;
+        entries = [...entries].sort((a, b) =>
+          sortField === "name"
+            ? a.slug.localeCompare(b.slug) * dir
+            : (sortablePostCount(a) - sortablePostCount(b)) * dir ||
+              Number(a.belowThreshold) - Number(b.belowThreshold),
+        );
+      }
     }
-    entries = entries.filter(passesPostCountFilter);
-    if (activeCategoryId) {
-      const catSlugs = new Set(categories.find(c => c.id === activeCategoryId)?.slugs ?? []);
-      return entries.filter(e => catSlugs.has(e.slug));
+
+    if (!similarSourceSlug && !sharedPackSlugs && !showRecentOnly) {
+      entries = entries.filter(passesPostCountFilter);
     }
-    if (showFavouritesOnly) {
-      return entries.filter(e => favourites.has(e.slug));
+
+    if (selectedFacets.length > 0 && styleIndex) {
+      const idx = styleIndex;
+      entries = entries.filter((e) => {
+        const itemFacets = entryFacetIds(idx, e.slug);
+        return selectedFacets.every((f) => itemFacets.includes(f));
+      });
     }
-    return entries;
+
+    if (parsedQuery.includeClauses.length > 0 || parsedQuery.excludes.length > 0) {
+      const matchedEntries: Array<{ hit: ArtistSearchHit; exactRank: number }> = [];
+      for (const e of entries) {
+        const res = matchesSearchQuery(e, parsedQuery, notes[e.slug]);
+        if (!res.matched) continue;
+        if (res.matchedAlias) aliasMap.set(e.slug, res.matchedAlias);
+        matchedEntries.push({ hit: e, exactRank: res.exactRank });
+      }
+      if (parsedQuery.isMultiClause) {
+        matchedEntries.sort((a, b) => b.exactRank - a.exactRank);
+      }
+      entries = matchedEntries.map((m) => m.hit);
+    }
+
+    return { entries, matchedAliasBySlug: aliasMap };
   });
+
+  const sortedEntries = $derived(filteredResult.entries);
+  const matchedAliasBySlug = $derived(filteredResult.matchedAliasBySlug);
 
   const totalPages = $derived(Math.max(1, Math.ceil(sortedEntries.length / pageSize)));
   const safePage = $derived(Math.min(currentPage, totalPages));
@@ -770,7 +1330,7 @@
   }
 </script>
 
-<svelte:document onclick={() => { closeCatMenu(); saveNote(); }} />
+<svelte:document onclick={() => { closeCatMenu(); saveNote(); showCopyFormat = false; }} />
 
 <!-- ===== Reusable icon + control snippets (MooshieUI rail / toolbar) ===== -->
 {#snippet icGrid()}
@@ -779,8 +1339,17 @@
 {#snippet icHeart()}
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
 {/snippet}
+{#snippet icClock()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+{/snippet}
 {#snippet icLayers()}
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+{/snippet}
+{#snippet icMix()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>
+{/snippet}
+{#snippet icFormat()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
 {/snippet}
 {#snippet icInfo()}
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -798,14 +1367,14 @@
   {/if}
 {/snippet}
 
-{#snippet railButton(icon: import('svelte').Snippet, label: string, isActive: boolean, onClick: () => void, badge: number | undefined)}
+{#snippet railButton(icon: import('svelte').Snippet, label: string, isActive: boolean, onClick: (e: MouseEvent) => void, badge: number | undefined)}
   <div class="relative">
     <button
       type="button"
       onclick={onClick}
       aria-label={label}
       title={label}
-      class="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+      class="flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
       style={isActive ? "background: var(--rail-active-bg); color: var(--rail-active-fg);" : ""}
     >{@render icon()}</button>
     {#if badge}
@@ -827,10 +1396,13 @@
   <nav class="hidden flex-none flex-col items-center gap-1 border-r border-neutral-700 bg-neutral-900 py-3 md:flex" style="width: var(--rail-width)" aria-label="Primary">
     <img src="/logo.svg" alt="MooshieUI" class="mb-1 h-7 w-7 rounded-md" />
     <div class="mb-1 h-px w-6 bg-neutral-700"></div>
-    {@render railButton(icGrid, "All styles", !showFavouritesOnly && !activeCategoryId, () => { showFavouritesOnly = false; activeCategoryId = null; cardAnimKey++; }, undefined)}
-    {@render railButton(icHeart, "Favourites", showFavouritesOnly, () => { showFavouritesOnly = !showFavouritesOnly; activeCategoryId = null; cardAnimKey++; }, favourites.size)}
+    {@render railButton(icGrid, "All styles", !showFavouritesOnly && !activeCategoryId && !showRecentOnly && !similarSourceSlug && !sharedPackSlugs, selectAllScope, undefined)}
+    {@render railButton(icHeart, "Favourites", showFavouritesOnly, toggleFavouritesScope, favourites.size || undefined)}
+    {@render railButton(icClock, "Recent history", showRecentOnly, toggleRecentScope, historyList.length || undefined)}
     {@render railButton(icLayers, "Categories", showCategoryManager, () => (showCategoryManager = true), undefined)}
+    {@render railButton(icMix, "Style Mixer", mixerOpen || mixerItems.length > 0, toggleMixerDrawer, mixerItems.length || undefined)}
     <div class="flex-1"></div>
+    {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
     {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
     {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
     <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub" class="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200">{@render icGithub()}</a>
@@ -840,20 +1412,23 @@
   <div class="relative flex min-w-0 flex-1 flex-col overflow-hidden">
     <header class="relative flex-none border-b border-neutral-700 bg-neutral-900 px-4 py-3">
       <!-- Mobile top bar (rail collapses here) -->
-      <div class="mb-2.5 flex items-center gap-1 md:hidden">
-        <img src="/logo.svg" alt="MooshieUI" class="h-7 w-7 rounded-md" />
-        {@render railButton(icGrid, "All styles", !showFavouritesOnly && !activeCategoryId, () => { showFavouritesOnly = false; activeCategoryId = null; cardAnimKey++; }, undefined)}
-        {@render railButton(icHeart, "Favourites", showFavouritesOnly, () => { showFavouritesOnly = !showFavouritesOnly; activeCategoryId = null; cardAnimKey++; }, favourites.size)}
+      <div class="mb-2.5 flex flex-wrap items-center gap-0.5 md:hidden">
+        <img src="/logo.svg" alt="MooshieUI" class="h-7 w-7 shrink-0 rounded-md" />
+        {@render railButton(icGrid, "All styles", !showFavouritesOnly && !activeCategoryId && !showRecentOnly && !similarSourceSlug && !sharedPackSlugs, selectAllScope, undefined)}
+        {@render railButton(icHeart, "Favourites", showFavouritesOnly, toggleFavouritesScope, favourites.size || undefined)}
+        {@render railButton(icClock, "Recent history", showRecentOnly, toggleRecentScope, historyList.length || undefined)}
         {@render railButton(icLayers, "Categories", showCategoryManager, () => (showCategoryManager = true), undefined)}
+        {@render railButton(icMix, "Style Mixer", mixerOpen || mixerItems.length > 0, toggleMixerDrawer, mixerItems.length || undefined)}
         <div class="flex-1"></div>
+        {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
         {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
         {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
-        <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub" class="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200">{@render icGithub()}</a>
+        <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub" class="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200">{@render icGithub()}</a>
       </div>
 
-      <!-- Row 1 — identity · search · promo -->
+      <!-- Row 1 — identity · search · copy format · promo -->
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div class="min-w-0 shrink-0">
+        <div class="min-w-0 max-w-full md:shrink-0">
           <h1 class="text-lg font-semibold tracking-tight text-neutral-50">Anima Style Gallery</h1>
           <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-400">
             <span>created by <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" class="text-[var(--accent-ink)] transition-colors hover:text-accent-400">Mooshieblob</a></span>
@@ -875,20 +1450,68 @@
         </div>
 
         <!-- Search -->
-        <div class="relative w-full md:w-auto md:max-w-md md:min-w-[14rem] md:flex-1">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"><path d="M11.74 10.68a6 6 0 1 0-1.06 1.06l3.04 3.04a.75.75 0 1 0 1.06-1.06l-3.04-3.04ZM7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z"/></svg>
-          <input
-            bind:this={searchInputEl}
-            type="search"
-            placeholder="Search artist tag… (just start typing)"
-            value={queryInput}
-            oninput={(e) => onSearchInput(e.currentTarget.value)}
-            class="w-full rounded-lg border border-neutral-700 bg-neutral-800 py-2 pl-9 pr-3 text-sm text-neutral-100 placeholder-neutral-500 transition-colors focus:border-indigo-500 focus:outline-none"
-          />
-          {#if queryInput.trim() && sortedEntries.length === 0 && !allLoading}
-            <span class="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-neutral-500">no results</span>
+        <div class="w-full md:w-auto md:max-w-md md:min-w-[14rem] md:flex-1">
+          <div class="relative">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"><path d="M11.74 10.68a6 6 0 1 0-1.06 1.06l3.04 3.04a.75.75 0 1 0 1.06-1.06l-3.04-3.04ZM7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z"/></svg>
+            <input
+              bind:this={searchInputEl}
+              type="text"
+              placeholder="Search artist, alias, or comma list (-exclude)…"
+              value={queryInput}
+              oninput={(e) => onSearchInput(e.currentTarget.value)}
+              class="w-full rounded-lg border border-neutral-700 bg-neutral-800 py-2 pl-9 {queryInput ? 'pr-8' : 'pr-3'} text-sm text-neutral-100 placeholder-neutral-500 transition-colors focus:border-indigo-500 focus:outline-none"
+            />
+            {#if queryInput}
+              <button
+                type="button"
+                onclick={() => onSearchInput("")}
+                aria-label="Clear search"
+                title="Clear search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1 text-xs text-neutral-400 transition-colors hover:text-neutral-100"
+              >✕</button>
+            {/if}
+            {#if queryInput.trim() && sortedEntries.length === 0 && !allLoading}
+              <span class="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 text-xs text-neutral-500">no results</span>
+            {/if}
+          </div>
+          {#if parsedQuery.isMultiClause || parsedQuery.excludes.length > 0}
+            <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-neutral-400">
+              <span>
+                {#if parsedQuery.includeClauses.length > 0}
+                  {parsedQuery.includeClauses.length} {parsedQuery.includeClauses.length === 1 ? "term" : "terms"}
+                {/if}
+                {#if parsedQuery.includeClauses.length > 0 && parsedQuery.excludes.length > 0}
+                  ·
+                {/if}
+                {#if parsedQuery.excludes.length > 0}
+                  {parsedQuery.excludes.length} excluded
+                {/if}
+              </span>
+              {#if sortedEntries.length > 0 && sortedEntries.length <= 8}
+                <button
+                  type="button"
+                  onclick={addResultsToMixer}
+                  class="rounded border border-accent-500/60 bg-[var(--rail-active-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)] transition-colors hover:bg-accent-500 hover:text-[var(--accent-foreground)]"
+                >
+                  + Add {sortedEntries.length} to Mix
+                </button>
+              {/if}
+            </div>
           {/if}
         </div>
+
+        <!-- Copy format trigger -->
+        <button
+          type="button"
+          onclick={openCopyFormatMenu}
+          title="Customize copied tag format"
+          class="flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors {showCopyFormat
+            ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50'
+            : 'border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-accent-500 hover:text-neutral-50'}"
+        >
+          <span class="text-neutral-400">Copy:</span>
+          <span class="font-mono font-medium text-[var(--accent-ink)]">{shortCopyFormatLabel(copyFormat)}</span>
+        </button>
 
         <!-- MooshieUI promo -->
         <a
@@ -908,18 +1531,30 @@
       <div class="mt-3 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onclick={() => { showFavouritesOnly = false; activeCategoryId = null; cardAnimKey++; }}
-          class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors {!showFavouritesOnly && !activeCategoryId ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}"
+          onclick={selectAllScope}
+          class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors {!showFavouritesOnly && !activeCategoryId && !showRecentOnly && !similarSourceSlug && !sharedPackSlugs ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}"
         >All</button>
         <button
           type="button"
-          onclick={() => { showFavouritesOnly = !showFavouritesOnly; activeCategoryId = null; cardAnimKey++; }}
+          onclick={toggleFavouritesScope}
           class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors {showFavouritesOnly ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}"
         >♥ Favourites{#if favourites.size > 0}<span class="opacity-70">({favourites.size})</span>{/if}</button>
+        <button
+          type="button"
+          onclick={toggleRecentScope}
+          class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors {showRecentOnly ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}"
+        >◷ Recent{#if historyList.length > 0}<span class="opacity-70">({historyList.length})</span>{/if}</button>
+        {#if showRecentOnly && historyList.length > 0}
+          <button
+            type="button"
+            onclick={() => { historyList = []; }}
+            class="rounded-full border border-neutral-700 px-2 py-1 text-[11px] text-neutral-400 transition-colors hover:border-red-500 hover:text-red-400"
+          >Clear recent</button>
+        {/if}
         {#each categories as cat (cat.id)}
           <button
             type="button"
-            onclick={() => { activeCategoryId = activeCategoryId === cat.id ? null : cat.id; showFavouritesOnly = false; cardAnimKey++; }}
+            onclick={() => selectCategoryScope(cat.id)}
             style="{activeCategoryId === cat.id ? `border-color: ${cat.color}; background-color: ${cat.color}22;` : ''}"
             class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors {activeCategoryId === cat.id ? 'text-neutral-50' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}"
           >
@@ -933,6 +1568,40 @@
           class="flex items-center gap-1 rounded-full border border-dashed border-neutral-600 px-2.5 py-1 text-xs text-neutral-500 transition-colors hover:border-neutral-500 hover:text-neutral-300"
           title="Manage categories & export/import"
         >+ Manage</button>
+
+        {#if similarSourceSlug}
+          <span class="flex items-center gap-1.5 rounded-full border border-accent-500 bg-[var(--rail-active-bg)] px-2.5 py-1 text-xs text-neutral-50">
+            <span>Similar to {displayTag(hitBySlug.get(similarSourceSlug)?.tag ?? similarSourceSlug)}</span>
+            <button
+              type="button"
+              onclick={() => { similarSourceSlug = null; currentPage = 1; }}
+              aria-label="Exit similar styles view"
+              class="text-neutral-300 transition-colors hover:text-white"
+            >✕</button>
+          </span>
+        {/if}
+
+        {#if sharedPackSlugs}
+          <span class="flex flex-wrap items-center gap-1.5 rounded-full border border-accent-500 bg-[var(--rail-active-bg)] px-2.5 py-1 text-xs text-neutral-50">
+            <span>Shared pack ({sharedPackSlugs.length})</span>
+            <button
+              type="button"
+              onclick={saveSharedPackToFavourites}
+              class="rounded bg-neutral-900/70 px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-ink)] transition-colors hover:bg-neutral-900"
+            >Save all to ♥</button>
+            <button
+              type="button"
+              onclick={addSharedPackToMixer}
+              class="rounded bg-neutral-900/70 px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-ink)] transition-colors hover:bg-neutral-900"
+            >+ Mix all</button>
+            <button
+              type="button"
+              onclick={() => { sharedPackSlugs = null; currentPage = 1; }}
+              aria-label="Dismiss shared pack"
+              class="text-neutral-300 transition-colors hover:text-white"
+            >✕</button>
+          </span>
+        {/if}
       </div>
 
       <div class="mt-2.5 flex flex-wrap items-center gap-2">
@@ -991,7 +1660,55 @@
           {@render segBtn('1', globalVariant === 1, () => setGlobalVariant(1))}
           {@render segBtn('2', globalVariant === 2, () => setGlobalVariant(2))}
         </div>
+
+        <!-- Style Facets toggle -->
+        {#if styleIndex}
+          <button
+            type="button"
+            onclick={() => (showStyleBar = !showStyleBar)}
+            title="Filter by visual style facets"
+            class="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors {showStyleBar || selectedFacets.length > 0
+              ? 'border-accent-500 bg-[var(--rail-active-bg)] text-[var(--accent-ink)]'
+              : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}"
+          >
+            <span>Style</span>
+            {#if selectedFacets.length > 0}
+              <span class="rounded-full bg-accent-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[var(--accent-foreground)]">
+                {selectedFacets.length}
+              </span>
+            {/if}
+          </button>
+        {/if}
       </div>
+
+      <!-- Collapsible Style Facet Bar -->
+      {#if styleIndex && showStyleBar}
+        <div class="mt-2 flex flex-wrap items-center gap-1.5 border-t border-neutral-800 pt-2">
+          {#each STYLE_FACETS as facet (facet.id)}
+            {@const activeFacet = selectedFacets.includes(facet.id)}
+            <button
+              type="button"
+              onclick={() => toggleFacet(facet.id)}
+              title={facet.description}
+              class="rounded-full border px-2.5 py-0.5 text-xs transition-colors {activeFacet
+                ? 'border-accent-500 bg-accent-500 font-medium text-[var(--accent-foreground)]'
+                : 'border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-accent-500 hover:text-[var(--accent-ink)]'}"
+            >
+              {facet.label}
+            </button>
+          {/each}
+          {#if selectedFacets.length > 0}
+            <button
+              type="button"
+              onclick={() => { selectedFacets = []; currentPage = 1; }}
+              class="rounded-full border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-400 transition-colors hover:border-red-500 hover:text-red-400"
+            >Clear</button>
+          {/if}
+          <span class="ml-auto text-[11px] text-neutral-500">
+            Indexed: {styleIndex.indexedCount.toLocaleString()} top artists
+          </span>
+        </div>
+      {/if}
     {/if}
   </header>
 
@@ -1003,7 +1720,7 @@
     {:else if allLoading}
       <div class="p-8 text-center text-sm text-neutral-500">loading artists…</div>
     {:else}
-      <p class="pt-3 text-center text-xs text-neutral-500">Right click a card to copy a tag</p>
+      <p class="pt-3 text-center text-xs text-neutral-500">Right click a card to copy a tag · Click + to blend in Style Mixer</p>
       {#if totalPages > 1 && !infiniteScroll}
         <div class="flex flex-wrap items-center justify-center gap-2 border-b border-neutral-800/60 px-4 py-2">
           <button
@@ -1048,6 +1765,17 @@
           </form>
         </div>
       {/if}
+      {#if sortedEntries.length === 0}
+        <div class="px-4 py-16 text-center text-sm text-neutral-500">
+          {#if showRecentOnly && historyList.length === 0}
+            No recent artists yet — copy or inspect a card to record it here.
+          {:else if showFavouritesOnly && favourites.size === 0}
+            No favourites yet — click ♡ on any card to save it here.
+          {:else}
+            No matching artists for the current filters.
+          {/if}
+        </div>
+      {:else}
       {#key cardAnimKey}
       <div class="grid gap-3 p-4" style="grid-template-columns: repeat(auto-fill, minmax({cardMinWidth}px, 1fr))">
         {#each visibleEntries as hit, i (hit.slug)}
@@ -1055,6 +1783,8 @@
           {@const rank = (safePage - 1) * pageSize + i + 1}
           {@const border = cardBorderInfo(hit.slug)}
           {@const catDots = slugCategories(hit.slug)}
+          {@const matchedAlias = matchedAliasBySlug.get(hit.slug)}
+          {@const inMix = mixerSlugs.has(hit.slug)}
           <div
             role="button"
             tabindex="0"
@@ -1080,7 +1810,7 @@
                   no preview
                 </div>
               {/if}
-              {#if sortField === 'uniqueness'}
+              {#if sortField === 'uniqueness' && !similarSourceSlug && !showRecentOnly}
                 <div class="absolute left-1 top-1 rounded bg-accent-500 px-1 py-0.5 text-[10px] font-mono font-bold leading-none text-[var(--accent-foreground)]">
                   #{rank}
                 </div>
@@ -1095,6 +1825,13 @@
                   aria-label="{favourites.has(hit.slug) ? 'Unfavourite' : 'Favourite'} {hit.tag}"
                   title="{favourites.has(hit.slug) ? 'Unfavourite' : 'Favourite'}"
                 >{favourites.has(hit.slug) ? '♥' : '♡'}</button>
+                <button
+                  type="button"
+                  onclick={(e) => toggleMixerHit(hit, e)}
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-[rgba(10,10,10,0.66)] text-xs font-bold leading-none backdrop-blur-[2px] transition-all hover:bg-[rgba(10,10,10,0.92)] {inMix ? 'opacity-100 text-accent-400 ring-1 ring-accent-500/60' : 'opacity-0 group-hover:opacity-100 text-[var(--neutral-300)] hover:text-accent-400'}"
+                  aria-label="{inMix ? 'Remove from Style Mixer' : 'Add to Style Mixer'}: {hit.tag}"
+                  title="{inMix ? 'In Style Mixer — click to remove' : 'Add to Style Mixer'}"
+                >{inMix ? '✓' : '+'}</button>
                 {#if hasVariants(hit)}
                   <button
                     type="button"
@@ -1137,7 +1874,7 @@
                 <button
                   type="button"
                   onclick={(e) => { e.stopPropagation(); void copyTag(hit.tag, hit.slug); }}
-                  class="flex h-6 w-6 items-center justify-center rounded-full bg-[rgba(10,10,10,0.66)] leading-none opacity-0 backdrop-blur-[2px] transition-opacity group-hover:opacity-100 hover:bg-[rgba(10,10,10,0.92)] {copiedSlug === hit.slug ? 'text-emerald-400' : 'text-[var(--neutral-300)]'}"
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-[rgba(10,10,10,0.66)] leading-none opacity-0 backdrop-blur-[2px] transition-opacity group-hover:opacity-100 hover:bg-[rgba(10,10,10,0.92)] {copiedSlug === hit.slug ? 'text-emerald-400 opacity-100' : 'text-[var(--neutral-300)]'}"
                   aria-label="Copy tag {hit.tag}"
                   title="Copy tag"
                 >
@@ -1155,6 +1892,9 @@
                   style="background: linear-gradient(to top, rgba(10,10,10,0.92) 8%, rgba(10,10,10,0.55) 55%, transparent 100%);"
                 >
                   <span class="truncate text-sm font-medium text-[var(--neutral-100)]">{displayTag(hit.tag)}</span>
+                  {#if matchedAlias}
+                    <span class="truncate text-[10px] text-accent-400">aka {matchedAlias}</span>
+                  {/if}
                   <span class="text-[11px] text-[var(--neutral-300)]">{formatCount(hit.postCount, hit.belowThreshold)}</span>
                 </div>
               {/if}
@@ -1165,6 +1905,9 @@
                 <span class="truncate text-sm text-neutral-100">{displayTag(hit.tag)}</span>
                 <span class="shrink-0 text-xs text-neutral-500">{formatCount(hit.postCount, hit.belowThreshold)}</span>
               </div>
+              {#if matchedAlias}
+                <div class="truncate px-2 pb-1 text-[10px] text-[var(--accent-ink)]">aka {matchedAlias}</div>
+              {/if}
             {/if}
             {#if notes[hit.slug]}
               <button
@@ -1178,6 +1921,7 @@
         {/each}
       </div>
       {/key}
+      {/if}
 
       {#if infiniteScroll}
         <div bind:this={sentinelEl} class="py-6 text-center text-xs text-neutral-600">
@@ -1233,6 +1977,31 @@
     {/if}
   </div>
 
+  {#if mixerOpen || mixerItems.length > 0}
+    <StyleMixerBar
+      items={mixerItems}
+      {copyFormat}
+      collapsed={mixerCollapsed}
+      thumbUrlFor={thumbUrlBySlug}
+      onupdateWeight={updateMixerWeight}
+      ontoggleLock={toggleMixerLock}
+      onremove={removeFromMixer}
+      onrandomize={randomizeMixer}
+      onclear={clearMixer}
+      oncopy={copyMixer}
+      onshare={shareMixer}
+      onopenArtist={(slug) => openHit(slug)}
+      ontoggleCollapse={() => (mixerCollapsed = !mixerCollapsed)}
+      onclose={() => {
+        if (mixerItems.length > 0) mixerCollapsed = true;
+        else mixerOpen = false;
+      }}
+      {oninsertTag}
+      copied={mixerCopied}
+      shared={mixerShared}
+    />
+  {/if}
+
   <footer class="flex-none border-t border-neutral-800 bg-neutral-900/60 px-4 py-2">
     <div class="flex flex-wrap items-center justify-center gap-3 text-xs text-neutral-500">
       <a
@@ -1280,6 +2049,15 @@
   </button>
   </div>
 </div>
+
+{#if showCopyFormat}
+  <CopyFormatPopover
+    value={copyFormat}
+    pos={copyFormatPos}
+    onchange={(next) => (copyFormat = next)}
+    onclose={() => (showCopyFormat = false)}
+  />
+{/if}
 
 {#if catMenuSlug}
   <div
@@ -1402,7 +2180,7 @@
           >Add</button>
         </form>
       </div>
-      <div class="shrink-0 flex gap-2 border-t border-neutral-800 px-4 py-3">
+      <div class="shrink-0 flex flex-wrap gap-2 border-t border-neutral-800 px-4 py-3">
         <button
           type="button"
           onclick={exportFavourites}
@@ -1416,6 +2194,15 @@
           disabled={(activeCategoryId ? (categories.find(c => c.id === activeCategoryId)?.slugs.length ?? 0) : favouritesList.length) === 0}
           title={activeCategoryId ? "Export this category's artist names as a plain text list" : "Export favourite artist names as a plain text list"}
         >↑ Export .txt</button>
+        <button
+          type="button"
+          onclick={sharePackUrl}
+          disabled={(activeCategoryId ? (categories.find(c => c.id === activeCategoryId)?.slugs.length ?? 0) : favouritesList.length) === 0}
+          class="flex-1 rounded-lg border px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 {packShareCopied
+            ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
+            : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
+          title="Copy a shareable link for this list"
+        >{packShareCopied ? "Link copied!" : "🔗 Share link"}</button>
         <button
           type="button"
           onclick={() => importInput?.click()}
@@ -1438,7 +2225,40 @@
     canFlip={activeCanFlip}
     onflip={flipActiveVariant}
     onprev={activeIndex > 0 ? () => navigateTo(activeIndex - 1) : undefined}
-    onnext={activeIndex >= 0 && activeIndex < pageEntries.length - 1 ? () => navigateTo(activeIndex + 1) : undefined}
+    onnext={activeIndex >= 0 && activeIndex < visibleEntries.length - 1 ? () => navigateTo(activeIndex + 1) : undefined}
+    {copyFormat}
+    inMixer={mixerSlugs.has(active.slug)}
+    ontoggleMixer={() => {
+      if (active) toggleMixerHit({ slug: active.slug, tag: active.tag });
+    }}
+    onshare={() => {
+      if (active) void shareArtistUrl(active.slug);
+    }}
+    oncopied={() => {
+      if (active) recordHistory(active.slug, "copy");
+    }}
+    styleFacets={activeStyleFacets}
+    onselectFacet={(facetId) => {
+      selectedFacets = [facetId];
+      showStyleBar = true;
+      similarSourceSlug = null;
+      closeLightbox();
+      currentPage = 1;
+      requestAnimationFrame(() => scrollToTop());
+    }}
+    similarHits={activeSimilarHits}
+    onselectSimilar={(slug) => openHit(slug)}
+    onexploreSimilar={() => {
+      if (!active) return;
+      similarSourceSlug = active.slug;
+      showFavouritesOnly = false;
+      activeCategoryId = null;
+      showRecentOnly = false;
+      sharedPackSlugs = null;
+      closeLightbox();
+      currentPage = 1;
+      requestAnimationFrame(() => scrollToTop());
+    }}
   />
 {/if}
 
