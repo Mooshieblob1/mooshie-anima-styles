@@ -18,6 +18,8 @@
     ontoggleCollapse: () => void;
     onclose: () => void;
     oninsertTag?: (text: string) => void;
+    oncompare?: () => void;
+    onsendToMooshieUi?: () => void;
     copied: boolean;
     shared: boolean;
   }
@@ -38,6 +40,8 @@
     ontoggleCollapse,
     onclose,
     oninsertTag,
+    oncompare,
+    onsendToMooshieUi,
     copied,
     shared,
   }: Props = $props();
@@ -114,7 +118,7 @@
       </div>
 
       <div
-        class="min-w-[10rem] flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 font-mono text-xs text-neutral-200"
+        class="min-w-[8rem] flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 font-mono text-xs text-neutral-200"
         title={formattedMix || "No styles selected"}
       >
         {#if formattedMix}
@@ -124,7 +128,7 @@
         {/if}
       </div>
 
-      <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
         <button
           type="button"
           onclick={onrandomize}
@@ -162,6 +166,16 @@
         >
           {copied ? "Copied!" : "Copy mix"}
         </button>
+        {#if oncompare && items.length >= 2 && items.length <= 4}
+          <button
+            type="button"
+            onclick={oncompare}
+            title="Compare styles side-by-side"
+            class="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 transition-colors hover:border-accent-500 hover:bg-neutral-700"
+          >
+            Compare
+          </button>
+        {/if}
         {#if oninsertTag && items.length > 0}
           <button
             type="button"
@@ -169,6 +183,15 @@
             class="rounded-md border border-accent-500/70 bg-[var(--rail-active-bg)] px-2.5 py-1 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-accent-500 hover:text-[var(--accent-foreground)]"
           >
             Insert
+          </button>
+        {:else if onsendToMooshieUi && items.length > 0}
+          <button
+            type="button"
+            onclick={onsendToMooshieUi}
+            title="Send weighted mix straight into MooshieUI"
+            class="rounded-md border border-accent-500/70 bg-[var(--rail-active-bg)] px-2.5 py-1 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-accent-500 hover:text-[var(--accent-foreground)]"
+          >
+            MooshieUI
           </button>
         {/if}
         <button

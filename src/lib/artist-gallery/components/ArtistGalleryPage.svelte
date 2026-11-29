@@ -29,8 +29,16 @@
   } from "../types.js";
   import ArtistLightbox from "./ArtistLightbox.svelte";
   import ColorPicker from "./ColorPicker.svelte";
+  import CompareModal from "./CompareModal.svelte";
   import CopyFormatPopover from "./CopyFormatPopover.svelte";
+  import HelpChangelogModal from "./HelpChangelogModal.svelte";
+  import PromptInspectorModal from "./PromptInspectorModal.svelte";
   import StyleMixerBar from "./StyleMixerBar.svelte";
+  import {
+    MOOSHIEUI_DOWNLOAD_URL,
+    buildMooshieUiUrl,
+    openMooshieUiDeepLink,
+  } from "../mooshieLink.js";
 
   interface Props {
     manifestUrl: string;
@@ -260,6 +268,157 @@
   let packShareCopied = $state(false);
   let packShareTimer: number | null = null;
   let urlInitialized = $state(false);
+
+  // ---------------------------------------------------------------------------
+  // Medium-gap tools: Send to MooshieUI, Prompt/Image Inspector, Compare & Help
+  // ---------------------------------------------------------------------------
+  let compareSlugs = $state<string[]>([]);
+  const compareSlugSet = $derived(new Set(compareSlugs));
+  const compareHits = $derived(
+    compareSlugs
+      .map((s) => hitBySlug.get(s))
+      .filter((h): h is ArtistSearchHit => Boolean(h)),
+  );
+  let showCompare = $state(false);
+
+  let showInspector = $state(false);
+  let inspectorDropFile = $state<File | null>(null);
+  let dragDepth = 0;
+  let dragOverActive = $state(false);
+
+  let showHelp = $state(false);
+  let statusToast = $state<{ message: string; actionHref?: string; actionLabel?: string } | null>(
+    null,
+  );
+  let toastTimer: number | null = null;
+
+  function showToast(
+    message: string,
+    opts?: { actionHref?: string; actionLabel?: string; durationMs?: number },
+  ) {
+    statusToast = {
+      message,
+      actionHref: opts?.actionHref,
+      actionLabel: opts?.actionLabel,
+    };
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      statusToast = null;
+    }, opts?.durationMs ?? 5500);
+  }
+
+  async function sendToMooshieUi(items: ReadonlyArray<{ tag: string; weight?: number; slug?: string }>) {
+    if (items.length === 0) return;
+    const url = buildMooshieUiUrl(items);
+    if (!url) return;
+    const fallbackText =
+      items.length === 1
+        ? formatCopiedTag(items[0].tag, copyFormat)
+        : formatStyleMix(
+            items.map((i) => ({ tag: i.tag, weight: i.weight ?? 1 })),
+            copyFormat,
+          );
+    try {
+      await navigator.clipboard.writeText(fallbackText);
+    } catch {
+      // Clipboard may be unavailable
+    }
+    for (const item of [...items].reverse()) {
+      const slug = item.slug ?? allEntries.find((e) => e.tag === item.tag)?.slug;
+      if (slug) recordHistory(slug, items.length > 1 ? "mix" : "copy");
+    }
+    openMooshieUiDeepLink(url);
+    showToast("Opening MooshieUI… (tags also copied)", {
+      actionHref: MOOSHIEUI_DOWNLOAD_URL,
+      actionLabel: "Download MooshieUI ↗",
+      durationMs: 6000,
+    });
+  }
+
+  function toggleCompareSlug(slug: string, e?: MouseEvent) {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (compareSlugSet.has(slug)) {
+      compareSlugs = compareSlugs.filter((s) => s !== slug);
+    } else {
+      compareSlugs = [...compareSlugs.slice(-3), slug];
+    }
+  }
+
+  function openCompareModal() {
+    if (compareSlugs.length < 2) {
+      showToast("Pin 2–4 cards with ⇄ (or Mix -> Compare) to compare side-by-side.", {
+        durationMs: 4000,
+      });
+      return;
+    }
+    showCompare = true;
+  }
+
+  function loadMixerFromCompare() {
+    const next = [...mixerItems];
+    const seen = new Set(next.map((m) => m.slug));
+    for (const hit of compareHits) {
+      if (next.length >= 24) break;
+      if (seen.has(hit.slug)) continue;
+      seen.add(hit.slug);
+      next.push({ slug: hit.slug, tag: hit.tag, weight: 1, locked: false });
+      recordHistory(hit.slug, "mix");
+    }
+    mixerItems = next;
+    mixerOpen = true;
+    mixerCollapsed = false;
+  }
+
+  function loadInspectorToMixer(items: Array<{ slug: string; tag: string; weight: number }>) {
+    const deduped: MixerItem[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (deduped.length >= 24 || seen.has(item.slug)) continue;
+      seen.add(item.slug);
+      deduped.push({ slug: item.slug, tag: item.tag, weight: item.weight, locked: false });
+      recordHistory(item.slug, "mix");
+    }
+    mixerItems = deduped;
+    mixerOpen = true;
+    mixerCollapsed = false;
+  }
+
+  function isImageDrag(e: DragEvent): boolean {
+    return Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files"));
+  }
+
+  function handleGlobalDragEnter(e: DragEvent) {
+    if (showInspector || !isImageDrag(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    dragOverActive = true;
+  }
+
+  function handleGlobalDragOver(e: DragEvent) {
+    if (showInspector || !isImageDrag(e)) return;
+    e.preventDefault();
+  }
+
+  function handleGlobalDragLeave(e: DragEvent) {
+    if (showInspector || !dragOverActive) return;
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragOverActive = false;
+  }
+
+  function handleGlobalDrop(e: DragEvent) {
+    if (showInspector) return;
+    dragDepth = 0;
+    dragOverActive = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (file.type.startsWith("image/") || /\.(png|webp|jpe?g)$/i.test(file.name)) {
+      e.preventDefault();
+      inspectorDropFile = file;
+      showInspector = true;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Preview image variant — global default + per-card override.
@@ -912,7 +1071,7 @@
   onMount(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (active !== null || showCategoryManager || showGenInfo || showCopyFormat || noteEditSlug !== null) return;
+      if (active !== null || showCategoryManager || showGenInfo || showCopyFormat || noteEditSlug !== null || showCompare || showInspector || showHelp) return;
       const target = e.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -1051,9 +1210,9 @@
     }
   }
 
-  function thumbUrl(hit: ArtistSearchHit): string {
+  function thumbUrl(hit: ArtistSearchHit, variantOverride?: 1 | 2): string {
     if (!store.manifest || !hit.hasImage || !hit.imageId) return "";
-    const imageId = withVariant(hit.imageId, effectiveVariant(hit));
+    const imageId = withVariant(hit.imageId, variantOverride ?? effectiveVariant(hit));
     return `${store.manifest.imageBaseUrl}/${store.manifest.releasePrefix}/images/${imageId}.avif`;
   }
 
@@ -1330,6 +1489,12 @@
   }
 </script>
 
+<svelte:window
+  ondragenter={handleGlobalDragEnter}
+  ondragover={handleGlobalDragOver}
+  ondragleave={handleGlobalDragLeave}
+  ondrop={handleGlobalDrop}
+/>
 <svelte:document onclick={() => { closeCatMenu(); saveNote(); showCopyFormat = false; }} />
 
 <!-- ===== Reusable icon + control snippets (MooshieUI rail / toolbar) ===== -->
@@ -1350,6 +1515,15 @@
 {/snippet}
 {#snippet icFormat()}
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+{/snippet}
+{#snippet icScan()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><circle cx="11" cy="11" r="3"/><path d="m13.5 13.5 3 3"/></svg>
+{/snippet}
+{#snippet icCompare()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>
+{/snippet}
+{#snippet icHelp()}
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg>
 {/snippet}
 {#snippet icInfo()}
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -1391,9 +1565,9 @@
   >{label}</button>
 {/snippet}
 
-<div class="flex h-full w-full overflow-hidden bg-neutral-950 text-neutral-100">
+<div class="relative flex h-full w-full overflow-hidden bg-neutral-950 text-neutral-100">
   <!-- Left icon rail (desktop; collapses to the header top bar on mobile) -->
-  <nav class="hidden flex-none flex-col items-center gap-1 border-r border-neutral-700 bg-neutral-900 py-3 md:flex" style="width: var(--rail-width)" aria-label="Primary">
+  <nav class="hidden flex-none flex-col items-center gap-1 overflow-y-auto border-r border-neutral-700 bg-neutral-900 py-3 md:flex" style="width: var(--rail-width)" aria-label="Primary">
     <img src="/logo.svg" alt="MooshieUI" class="mb-1 h-7 w-7 rounded-md" />
     <div class="mb-1 h-px w-6 bg-neutral-700"></div>
     {@render railButton(icGrid, "All styles", !showFavouritesOnly && !activeCategoryId && !showRecentOnly && !similarSourceSlug && !sharedPackSlugs, selectAllScope, undefined)}
@@ -1401,9 +1575,12 @@
     {@render railButton(icClock, "Recent history", showRecentOnly, toggleRecentScope, historyList.length || undefined)}
     {@render railButton(icLayers, "Categories", showCategoryManager, () => (showCategoryManager = true), undefined)}
     {@render railButton(icMix, "Style Mixer", mixerOpen || mixerItems.length > 0, toggleMixerDrawer, mixerItems.length || undefined)}
+    {@render railButton(icScan, "Inspect prompt or image", showInspector, () => { inspectorDropFile = null; showInspector = true; }, undefined)}
+    {@render railButton(icCompare, "Compare styles", showCompare || compareSlugs.length > 0, openCompareModal, compareSlugs.length || undefined)}
     <div class="flex-1"></div>
     {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
     {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
+    {@render railButton(icHelp, "Shortcuts & What's New", showHelp, () => (showHelp = true), undefined)}
     {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
     <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub" class="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200">{@render icGithub()}</a>
   </nav>
@@ -1419,9 +1596,12 @@
         {@render railButton(icClock, "Recent history", showRecentOnly, toggleRecentScope, historyList.length || undefined)}
         {@render railButton(icLayers, "Categories", showCategoryManager, () => (showCategoryManager = true), undefined)}
         {@render railButton(icMix, "Style Mixer", mixerOpen || mixerItems.length > 0, toggleMixerDrawer, mixerItems.length || undefined)}
+        {@render railButton(icScan, "Inspect prompt or image", showInspector, () => { inspectorDropFile = null; showInspector = true; }, undefined)}
+        {@render railButton(icCompare, "Compare styles", showCompare || compareSlugs.length > 0, openCompareModal, compareSlugs.length || undefined)}
         <div class="flex-1"></div>
         {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
         {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
+        {@render railButton(icHelp, "Shortcuts & What's New", showHelp, () => (showHelp = true), undefined)}
         {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
         <a href="https://github.com/Mooshieblob1" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub" class="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200">{@render icGithub()}</a>
       </div>
@@ -1598,6 +1778,24 @@
               type="button"
               onclick={() => { sharedPackSlugs = null; currentPage = 1; }}
               aria-label="Dismiss shared pack"
+              class="text-neutral-300 transition-colors hover:text-white"
+            >✕</button>
+          </span>
+        {/if}
+
+        {#if compareSlugs.length > 0}
+          <span class="flex items-center gap-1.5 rounded-full border border-accent-500 bg-[var(--rail-active-bg)] px-2.5 py-1 text-xs text-neutral-50">
+            <button
+              type="button"
+              onclick={openCompareModal}
+              class="font-medium text-[var(--accent-ink)] transition-colors hover:underline"
+            >
+              ⇄ Compare ({compareSlugs.length}/4)
+            </button>
+            <button
+              type="button"
+              onclick={() => { compareSlugs = []; showCompare = false; }}
+              aria-label="Clear compare pins"
               class="text-neutral-300 transition-colors hover:text-white"
             >✕</button>
           </span>
@@ -1785,6 +1983,7 @@
           {@const catDots = slugCategories(hit.slug)}
           {@const matchedAlias = matchedAliasBySlug.get(hit.slug)}
           {@const inMix = mixerSlugs.has(hit.slug)}
+          {@const inCmp = compareSlugSet.has(hit.slug)}
           <div
             role="button"
             tabindex="0"
@@ -1832,6 +2031,13 @@
                   aria-label="{inMix ? 'Remove from Style Mixer' : 'Add to Style Mixer'}: {hit.tag}"
                   title="{inMix ? 'In Style Mixer — click to remove' : 'Add to Style Mixer'}"
                 >{inMix ? '✓' : '+'}</button>
+                <button
+                  type="button"
+                  onclick={(e) => toggleCompareSlug(hit.slug, e)}
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-[rgba(10,10,10,0.66)] text-[10px] font-bold leading-none backdrop-blur-[2px] transition-all hover:bg-[rgba(10,10,10,0.92)] {inCmp ? 'opacity-100 text-accent-400 ring-1 ring-accent-500/60' : 'opacity-0 group-hover:opacity-100 text-[var(--neutral-300)] hover:text-accent-400'}"
+                  aria-label="{inCmp ? 'Unpin from Compare' : 'Pin to Compare'}: {hit.tag}"
+                  title="{inCmp ? 'Pinned to Compare — click to unpin' : 'Pin to Compare (2–4)'}"
+                >⇄</button>
                 {#if hasVariants(hit)}
                   <button
                     type="button"
@@ -1997,6 +2203,13 @@
         else mixerOpen = false;
       }}
       {oninsertTag}
+      oncompare={mixerItems.length >= 2 && mixerItems.length <= 4
+        ? () => {
+            compareSlugs = mixerItems.map((m) => m.slug);
+            showCompare = true;
+          }
+        : undefined}
+      onsendToMooshieUi={!oninsertTag ? () => void sendToMooshieUi(mixerItems) : undefined}
       copied={mixerCopied}
       shared={mixerShared}
     />
@@ -2048,6 +2261,38 @@
     </svg>
   </button>
   </div>
+
+  {#if dragOverActive}
+    <div class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm">
+      <div class="flex max-w-md flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-accent-500 bg-neutral-900/95 px-8 py-10 text-center shadow-2xl">
+        <span class="text-base font-semibold text-[var(--accent-ink)]">Drop PNG / WebP / JPEG to inspect artist styles</span>
+        <span class="text-xs text-neutral-400">Reads ComfyUI, MooshieUI, A1111, Forge &amp; NovelAI prompt metadata locally</span>
+      </div>
+    </div>
+  {/if}
+
+  {#if statusToast}
+    <div
+      role="status"
+      class="fixed bottom-14 right-4 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent-500/70 bg-neutral-900 px-3.5 py-2.5 text-xs text-neutral-100 shadow-2xl"
+    >
+      <span class="flex-1">{statusToast.message}</span>
+      {#if statusToast.actionHref && statusToast.actionLabel}
+        <a
+          href={statusToast.actionHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="shrink-0 font-semibold text-[var(--accent-ink)] hover:underline"
+        >{statusToast.actionLabel}</a>
+      {/if}
+      <button
+        type="button"
+        onclick={() => (statusToast = null)}
+        aria-label="Dismiss notification"
+        class="shrink-0 text-neutral-400 hover:text-neutral-100"
+      >✕</button>
+    </div>
+  {/if}
 </div>
 
 {#if showCopyFormat}
@@ -2231,6 +2476,15 @@
     ontoggleMixer={() => {
       if (active) toggleMixerHit({ slug: active.slug, tag: active.tag });
     }}
+    inCompare={compareSlugSet.has(active.slug)}
+    ontoggleCompare={() => {
+      if (active) toggleCompareSlug(active.slug);
+    }}
+    onsendToMooshieUi={!oninsertTag
+      ? () => {
+          if (active) void sendToMooshieUi([{ tag: active.tag, slug: active.slug }]);
+        }
+      : undefined}
     onshare={() => {
       if (active) void shareArtistUrl(active.slug);
     }}
@@ -2260,6 +2514,65 @@
       requestAnimationFrame(() => scrollToTop());
     }}
   />
+{/if}
+
+{#if showInspector}
+  <PromptInspectorModal
+    {allEntries}
+    initialFile={inspectorDropFile}
+    thumbUrlFor={(hit) => thumbUrl(hit)}
+    onclose={() => {
+      showInspector = false;
+      inspectorDropFile = null;
+    }}
+    onopenArtist={(slug) => {
+      showInspector = false;
+      inspectorDropFile = null;
+      void openHit(slug);
+    }}
+    onloadToMixer={loadInspectorToMixer}
+    oncompare={(slugs) => {
+      compareSlugs = slugs.slice(0, 4);
+      showCompare = true;
+    }}
+    onshowInGallery={(slugs) => {
+      sharedPackSlugs = slugs.slice(0, 150);
+      showFavouritesOnly = false;
+      activeCategoryId = null;
+      showRecentOnly = false;
+      similarSourceSlug = null;
+      currentPage = 1;
+      requestAnimationFrame(() => scrollToTop());
+    }}
+    onsendToMooshieUi={!oninsertTag ? (items) => void sendToMooshieUi(items) : undefined}
+  />
+{/if}
+
+{#if showCompare}
+  <CompareModal
+    hits={compareHits}
+    {styleIndex}
+    {copyFormat}
+    thumbUrlFor={thumbUrl}
+    {favourites}
+    {mixerSlugs}
+    onclose={() => (showCompare = false)}
+    onremove={(slug) => {
+      compareSlugs = compareSlugs.filter((s) => s !== slug);
+      if (compareSlugs.length === 0) showCompare = false;
+    }}
+    onclear={() => (compareSlugs = [])}
+    ontoggleFavourite={toggleFavourite}
+    ontoggleMixer={(hit) => toggleMixerHit(hit)}
+    oncopyTag={(tag, slug) => void copyTag(tag, slug)}
+    onaddAllToMixer={loadMixerFromCompare}
+    onsendAllToMooshieUi={!oninsertTag ? () => void sendToMooshieUi(compareHits) : undefined}
+    onopenLightbox={(slug) => void openHit(slug)}
+  />
+{/if}
+
+{#if showHelp}
+  <HelpChangelogModal onclose={() => (showHelp = false)} />
 {/if}
 
 {#if showGenInfo}

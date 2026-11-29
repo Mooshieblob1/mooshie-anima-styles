@@ -25,6 +25,9 @@
     copyFormat?: CopyFormatOptions;
     inMixer?: boolean;
     ontoggleMixer?: () => void;
+    inCompare?: boolean;
+    ontoggleCompare?: () => void;
+    onsendToMooshieUi?: () => void;
     onshare?: () => void;
     oncopied?: () => void;
     styleFacets?: StyleFacetMeta[];
@@ -46,6 +49,9 @@
     copyFormat,
     inMixer = false,
     ontoggleMixer,
+    inCompare = false,
+    ontoggleCompare,
+    onsendToMooshieUi,
     onshare,
     oncopied,
     styleFacets = [],
@@ -260,6 +266,17 @@
               {inMixer ? "✓ In Mix" : "+ Mix"}
             </button>
           {/if}
+          {#if ontoggleCompare}
+            <button
+              type="button"
+              onclick={ontoggleCompare}
+              class="rounded-md border px-3 py-1.5 text-xs font-medium transition-colors {inCompare
+                ? 'border-accent-500 bg-[var(--rail-active-bg)] text-[var(--accent-ink)]'
+                : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
+            >
+              {inCompare ? "✓ Comparing" : "Compare"}
+            </button>
+          {/if}
           <button
             type="button"
             class="rounded-md border px-3 py-1.5 text-xs transition-colors {copiedConfirm
@@ -287,6 +304,15 @@
               onclick={() => oninsertTag?.(formatCopiedTag(entry.tag, copyFormat))}
             >
               Insert into prompt
+            </button>
+          {:else if onsendToMooshieUi}
+            <button
+              type="button"
+              onclick={onsendToMooshieUi}
+              title="Send artist tag straight into MooshieUI"
+              class="rounded-md bg-accent-500 px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-accent-400"
+            >
+              MooshieUI
             </button>
           {/if}
           <button
