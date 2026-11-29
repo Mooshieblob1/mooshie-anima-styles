@@ -59,12 +59,17 @@ All gallery logic lives in `src/lib/artist-gallery/` as a self-contained, portab
 | `search.ts` | Search query parser supporting aliases, comma-separated lookups, prompt weight stripping, and `-exclude` terms |
 | `styles.ts` | Visual style facet metadata and lookup helpers over `public/style-index.json` |
 | `urlState.ts` | URL query parser and serializer for deep-linked queries, artists, mixes, packs, facets, and similarity views |
+| `mooshieLink.ts` | Builds and triggers `mooshieui://artist?tags=...` handoff links with canonical Anima tags |
+| `promptInspector.ts` | Client-side PNG/WebP/JPEG metadata extractor and artist-tag detector for prompt/image inspection |
 | `aliases-index.ts` | Auto-generated slug-to-aliases map built by `scripts/build-aliases.mjs` |
 | `index.ts` | Barrel re-exports for the module |
-| `components/ArtistGalleryPage.svelte` | Main page component - search, sort, pagination, favourites, categories, mixer, style facets, recent history, URL sync |
-| `components/ArtistLightbox.svelte` | Full-screen image preview with zoom, keyboard nav, copy/share/mix actions, style facets, and similar styles |
+| `components/ArtistGalleryPage.svelte` | Main page component - search, sort, pagination, favourites, categories, mixer, compare, inspector, style facets, recent history, URL sync |
+| `components/ArtistLightbox.svelte` | Full-screen image preview with zoom, keyboard nav, copy/share/mix/compare/MooshieUI actions, style facets, and similar styles |
 | `components/CopyFormatPopover.svelte` | Copy syntax preset and toggle popover (`@artist,`, `artist:`, NovelAI, Danbooru, bare) |
-| `components/StyleMixerBar.svelte` | Sticky bottom multi-artist blender with per-slot weights, locks, randomize roll, and share links |
+| `components/StyleMixerBar.svelte` | Sticky bottom multi-artist blender with per-slot weights, locks, randomize roll, compare/MooshieUI actions, and share links |
+| `components/PromptInspectorModal.svelte` | Drop-image / paste-prompt artist detector with Load into Mixer, Compare, Gallery, and MooshieUI actions |
+| `components/CompareModal.svelte` | Side-by-side 2-4 artist comparison dialog with synced Image 1/2 flip and synced detail zoom |
+| `components/HelpChangelogModal.svelte` | Keyboard shortcuts, search/MooshieUI tips, What's New summary, and issue report link |
 | `components/ArtistCard.svelte` | Standalone card component (used for external integrations; the gallery page inlines its own card rendering) |
 | `components/ArtistHoverPreview.svelte` | Tooltip-style preview for embedding in other apps |
 | `components/ColorPicker.svelte` | Custom HSV colour picker for favourite categories |

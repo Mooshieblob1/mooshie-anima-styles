@@ -55,6 +55,18 @@ export {
   type PostCountFilter,
   type GalleryUrlState,
 } from "./urlState.js";
+export {
+  MOOSHIEUI_DOWNLOAD_URL,
+  buildMooshieUiUrl,
+  openMooshieUiDeepLink,
+} from "./mooshieLink.js";
+export {
+  extractPromptFromImageBytes,
+  extractArtistsFromPrompt,
+  type ExtractedImagePrompt,
+  type InspectedArtistMatch,
+  type PromptInspectResult,
+} from "./promptInspector.js";
 export { default as ArtistGalleryPage } from "./components/ArtistGalleryPage.svelte";
 export { default as ArtistCard } from "./components/ArtistCard.svelte";
 export { default as ArtistLightbox } from "./components/ArtistLightbox.svelte";
