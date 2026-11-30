@@ -7,30 +7,58 @@
     type CopyPreset,
   } from "../tags.js";
 
+  interface CopyFormatAnchor {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    placement?: "below" | "right";
+  }
+
   interface Props {
     value: CopyFormatOptions;
-    pos: { top: number; left: number };
+    anchor: CopyFormatAnchor;
     onchange: (next: CopyFormatOptions) => void;
     onclose: () => void;
   }
 
-  let { value, pos, onchange, onclose }: Props = $props();
+  let { value, anchor, onchange, onclose }: Props = $props();
 
   const SAMPLE_TAG = "@ask_(askzy)";
   const presetEntries = Object.entries(COPY_PRESETS) as Array<
     [CopyPreset, (typeof COPY_PRESETS)[CopyPreset]]
   >;
 
-  const clampedLeft = $derived(
-    typeof window === "undefined"
-      ? pos.left
-      : Math.max(8, Math.min(pos.left, window.innerWidth - 304)),
-  );
-  const clampedTop = $derived(
-    typeof window === "undefined"
-      ? pos.top
-      : Math.max(8, Math.min(pos.top, window.innerHeight - 360)),
-  );
+  const MARGIN = 12;
+  const GAP = 8;
+
+  let viewportW = $state(typeof window === "undefined" ? 1280 : window.innerWidth);
+  let viewportH = $state(typeof window === "undefined" ? 800 : window.innerHeight);
+  let popoverW = $state(320);
+  let popoverH = $state(480);
+
+  const clampedLeft = $derived.by(() => {
+    const desired = anchor.placement === "right" ? anchor.right + GAP : anchor.left;
+    const maxLeft = Math.max(MARGIN, viewportW - popoverW - MARGIN);
+    return Math.max(MARGIN, Math.min(desired, maxLeft));
+  });
+
+  const clampedTop = $derived.by(() => {
+    const maxTop = Math.max(MARGIN, viewportH - popoverH - MARGIN);
+    let desired: number;
+    if (anchor.placement === "right") {
+      desired = anchor.bottom - popoverH;
+    } else {
+      const belowTop = anchor.bottom + 6;
+      if (belowTop + popoverH <= viewportH - MARGIN) {
+        desired = belowTop;
+      } else {
+        const aboveTop = anchor.top - popoverH - 6;
+        desired = aboveTop >= MARGIN ? aboveTop : maxTop;
+      }
+    }
+    return Math.max(MARGIN, Math.min(desired, maxTop));
+  });
 
   function selectPreset(preset: CopyPreset) {
     onchange({ ...COPY_PRESETS[preset].options });
@@ -45,6 +73,8 @@
 </script>
 
 <svelte:window
+  bind:innerWidth={viewportW}
+  bind:innerHeight={viewportH}
   onkeydown={(e) => {
     if (e.key === "Escape") onclose();
   }}
@@ -54,7 +84,9 @@
   role="dialog"
   tabindex="-1"
   aria-label="Copy tag format"
-  class="fixed z-50 w-72 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl"
+  bind:offsetWidth={popoverW}
+  bind:offsetHeight={popoverH}
+  class="fixed z-50 w-72 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl"
   style="top: {clampedTop}px; left: {clampedLeft}px;"
   onclick={(e) => e.stopPropagation()}
   onkeydown={(e) => {
