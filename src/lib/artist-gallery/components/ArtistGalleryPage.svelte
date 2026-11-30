@@ -176,7 +176,13 @@
   // ---------------------------------------------------------------------------
   let copyFormat = $state<CopyFormatOptions>(loadCopyFormat());
   let showCopyFormat = $state(false);
-  let copyFormatPos = $state({ top: 64, left: 16 });
+  let copyFormatAnchor = $state<{
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    placement: "below" | "right";
+  }>({ top: 64, bottom: 96, left: 16, right: 16, placement: "below" });
 
   $effect(() => {
     saveCopyFormat(copyFormat);
@@ -188,7 +194,7 @@
     return `${opts.prefix}${body}${opts.trailingComma ? "," : ""}`;
   }
 
-  function openCopyFormatMenu(e: MouseEvent) {
+  function openCopyFormatMenu(e: MouseEvent, placement: "below" | "right" = "below") {
     e.stopPropagation();
     closeCatMenu();
     saveNote();
@@ -197,7 +203,13 @@
       return;
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    copyFormatPos = { top: rect.bottom + 6, left: rect.left };
+    copyFormatAnchor = {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      placement,
+    };
     showCopyFormat = true;
   }
 
@@ -1578,7 +1590,7 @@
     {@render railButton(icScan, "Inspect prompt or image", showInspector, () => { inspectorDropFile = null; showInspector = true; }, undefined)}
     {@render railButton(icCompare, "Compare styles", showCompare || compareSlugs.length > 0, openCompareModal, compareSlugs.length || undefined)}
     <div class="flex-1"></div>
-    {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
+    {@render railButton(icFormat, "Copy format", showCopyFormat, (e) => openCopyFormatMenu(e, "right"), undefined)}
     {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
     {@render railButton(icHelp, "Shortcuts & What's New", showHelp, () => (showHelp = true), undefined)}
     {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
@@ -1599,7 +1611,7 @@
         {@render railButton(icScan, "Inspect prompt or image", showInspector, () => { inspectorDropFile = null; showInspector = true; }, undefined)}
         {@render railButton(icCompare, "Compare styles", showCompare || compareSlugs.length > 0, openCompareModal, compareSlugs.length || undefined)}
         <div class="flex-1"></div>
-        {@render railButton(icFormat, "Copy format", showCopyFormat, openCopyFormatMenu, undefined)}
+        {@render railButton(icFormat, "Copy format", showCopyFormat, (e) => openCopyFormatMenu(e, "below"), undefined)}
         {@render railButton(themeIcon, `Theme: ${theme}`, false, cycleTheme, undefined)}
         {@render railButton(icHelp, "Shortcuts & What's New", showHelp, () => (showHelp = true), undefined)}
         {@render railButton(icInfo, "Generation parameters", showGenInfo, () => (showGenInfo = true), undefined)}
@@ -1683,7 +1695,7 @@
         <!-- Copy format trigger -->
         <button
           type="button"
-          onclick={openCopyFormatMenu}
+          onclick={(e) => openCopyFormatMenu(e, "below")}
           title="Customize copied tag format"
           class="flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors {showCopyFormat
             ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50'
@@ -2298,7 +2310,7 @@
 {#if showCopyFormat}
   <CopyFormatPopover
     value={copyFormat}
-    pos={copyFormatPos}
+    anchor={copyFormatAnchor}
     onchange={(next) => (copyFormat = next)}
     onclose={() => (showCopyFormat = false)}
   />
