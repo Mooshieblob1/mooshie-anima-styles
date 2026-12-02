@@ -211,14 +211,9 @@
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
-          <a
-            href="https://danbooru.donmai.us/artists/show_or_new?name={encodeURIComponent(entry.tag.replace(/^@/, ''))}"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="block truncate text-base font-medium text-[var(--accent-ink)] hover:underline"
-          >
+          <div class="truncate text-base font-medium text-[var(--accent-ink)]">
             {displayTag(entry.tag)}
-          </a>
+          </div>
           <div class="mt-0.5 text-xs text-neutral-500">
             {displayPostCount(entry)} posts
             {#if entry.aliases.length > 0}

@@ -32,7 +32,7 @@
     },
     {
       title: "Style Mixer & Copy Formats",
-      detail: "Blend multiple artists with per-slot weights, lock keepers, roll random slots, and switch syntax presets (Anima, artist:, NovelAI, Danbooru).",
+      detail: "Blend multiple artists with per-slot weights, lock keepers, roll random slots, and switch syntax presets (Anima, artist:, NovelAI, Tag raw).",
     },
     {
       title: "Visual Style Discovery & Aliases",

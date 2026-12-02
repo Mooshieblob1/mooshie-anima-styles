@@ -52,7 +52,7 @@ export const COPY_PRESETS: Record<
     },
   },
   danbooru: {
-    label: "Danbooru raw",
+    label: "Tag raw",
     hint: "artist_name",
     options: {
       preset: "danbooru",

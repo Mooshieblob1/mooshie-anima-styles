@@ -264,14 +264,9 @@
               <div class="flex flex-1 flex-col justify-between gap-2.5 p-3">
                 <div>
                   <div class="flex items-start justify-between gap-2">
-                    <a
-                      href="https://danbooru.donmai.us/artists/show_or_new?name={encodeURIComponent(hit.tag.replace(/^@/, ''))}"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="truncate text-sm font-semibold text-[var(--accent-ink)] hover:underline"
-                    >
+                    <div class="truncate text-sm font-semibold text-[var(--accent-ink)]">
                       {displayTag(hit.tag)}
-                    </a>
+                    </div>
                     <span class="shrink-0 text-xs text-neutral-500">
                       {formatCount(hit.postCount, hit.belowThreshold)}
                     </span>

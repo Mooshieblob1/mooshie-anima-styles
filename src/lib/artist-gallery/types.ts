@@ -21,9 +21,9 @@ export interface ArtistEntry {
   imageUrl: string;
   /** R2 object key. Useful for direct-to-bucket fetches if a CDN isn't in front. */
   objectKey: string;
-  /** Danbooru post count (popularity; ranking signal). */
+  /** Indexed post count (popularity; ranking signal). */
   postCount: number;
-  /** Count is capped because Gelbooru reports <=50 posts or no reliable count. */
+  /** Count is capped because fallback index reports <=50 posts or no reliable count. */
   belowThreshold?: boolean;
   /** Known aliases for the artist tag. */
   aliases: string[];

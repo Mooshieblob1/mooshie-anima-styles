@@ -796,7 +796,7 @@
   // ---------------------------------------------------------------------------
   // Favourite notes — personal annotations keyed by slug (e.g. the name an
   // artist is known by on social platforms, which often differs from their
-  // Danbooru tag).
+  // standard underscore tag).
   // ---------------------------------------------------------------------------
   let notes = $state<Record<string, string>>(readStoredJson<Record<string, string>>("favNotes", {}));
   let noteEditSlug = $state<string | null>(null);
@@ -2688,7 +2688,7 @@
         </div>
         <div>
           <div class="mb-1 text-neutral-500">Negative <span class="text-neutral-600">(shared)</span>:</div>
-          <div class="rounded border border-neutral-700 bg-neutral-800 px-3 py-2 font-mono text-neutral-300 leading-relaxed">worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia, sensitive, nsfw, explicit</div>
+          <div class="rounded border border-neutral-700 bg-neutral-800 px-3 py-2 font-mono text-neutral-300 leading-relaxed">worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia</div>
         </div>
       </div>
     </div>

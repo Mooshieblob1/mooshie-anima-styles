@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-A static single-page gallery for browsing artist style tags from the [Anima](https://civitai.com/models/118825/anima-pencil-xl) AI image generation model. Users search, browse, sort, favourite, and copy artist tags. All artist data (manifest, shards, search index, images) is served from a remote CDN — the app has **zero backend/API of its own**.
+A static single-page gallery for browsing artist style tags from the Anima AI image generation model. Users search, browse, sort, favourite, and copy artist tags. All artist data (manifest, shards, search index, images) is served from a remote CDN - the app has **zero backend/API of its own**.
 
 ## Commands
 
@@ -65,7 +65,7 @@ All gallery logic lives in `src/lib/artist-gallery/` as a self-contained, portab
 | `index.ts` | Barrel re-exports for the module |
 | `components/ArtistGalleryPage.svelte` | Main page component - search, sort, pagination, favourites, categories, mixer, compare, inspector, style facets, recent history, URL sync |
 | `components/ArtistLightbox.svelte` | Full-screen image preview with zoom, keyboard nav, copy/share/mix/compare/MooshieUI actions, style facets, and similar styles |
-| `components/CopyFormatPopover.svelte` | Copy syntax preset and toggle popover (`@artist,`, `artist:`, NovelAI, Danbooru, bare) |
+| `components/CopyFormatPopover.svelte` | Copy syntax preset and toggle popover (`@artist,`, `artist:`, NovelAI, Tag raw, bare) |
 | `components/StyleMixerBar.svelte` | Sticky bottom multi-artist blender with per-slot weights, locks, randomize roll, compare/MooshieUI actions, and share links |
 | `components/PromptInspectorModal.svelte` | Drop-image / paste-prompt artist detector with Load into Mixer, Compare, Gallery, and MooshieUI actions |
 | `components/CompareModal.svelte` | Side-by-side 2-4 artist comparison dialog with synced Image 1/2 flip and synced detail zoom |
