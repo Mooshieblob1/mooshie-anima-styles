@@ -1,7 +1,9 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
+  import { portal } from "../portal.js";
   import { formatCopiedTag, type CopyFormatOptions } from "../tags.js";
   import type { ArtistEntry, StyleFacetId, StyleFacetMeta } from "../types.js";
+  import OverflowMenu, { type OverflowMenuItem } from "./OverflowMenu.svelte";
 
   interface SimilarArtistHit {
     slug: string;
@@ -19,7 +21,7 @@
     onnext?: () => void;
     /** Whether the open artist has a second preview to flip to. */
     canFlip?: boolean;
-    /** Flip the open artist's preview image (p1 ↔ p2). */
+    /** Flip the open artist's preview image (p1 / p2). */
     onflip?: () => void;
     zoom?: number;
     copyFormat?: CopyFormatOptions;
@@ -72,13 +74,28 @@
     shareConfirm = false;
   });
 
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onclose();
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        onprev?.();
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        onnext?.();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   /** Current variant inferred from the trailing -pN suffix of the imageId. */
   const currentVariant = $derived(entry.imageId.endsWith("-p2") ? 2 : 1);
 
   /**
    * Svelte action: play the 3D card-rotate flip when the variant changes for
-   * the *same* artist. Navigating to a different artist (slug change) does not
-   * animate, so prev/next stays a clean cross-fade.
+   * the same artist. Navigating to a different artist does not animate.
    */
   function flipImage(node: HTMLElement, params: { slug: string; variant: number }) {
     let prev = params;
@@ -90,7 +107,7 @@
               { transform: "rotateY(90deg)", opacity: 0.15, offset: 0 },
               { transform: "rotateY(0deg)", opacity: 1, offset: 1 },
             ],
-            { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
           );
         }
         prev = next;
@@ -98,9 +115,7 @@
     };
   }
 
-  // CSS `zoom` (unlike transform: scale) participates in layout, so the
-  // enlarged image grows the scrollable column and the info bar reflows to sit
-  // directly below it — never overlapped. Click toggles between fit and 1.8×.
+  // CSS `zoom` grows the scrollable column so the info bar reflows directly below.
   function cycleZoom(e: MouseEvent) {
     e.stopPropagation();
     zoom = zoom > 1 ? 1 : 1.8;
@@ -110,14 +125,8 @@
     return tag.replace(/^@/, "").replace(/_/g, " ");
   }
 
-  function displayPostCount(entry: ArtistEntry): string {
-    return entry.belowThreshold ? "≤50" : entry.postCount.toLocaleString();
-  }
-
-  function onBackdropKey(e: KeyboardEvent) {
-    if (e.key === "Escape") onclose();
-    if (e.key === "ArrowLeft") { e.preventDefault(); onprev?.(); }
-    if (e.key === "ArrowRight") { e.preventDefault(); onnext?.(); }
+  function displayPostCount(target: ArtistEntry): string {
+    return target.belowThreshold ? "≤50" : target.postCount.toLocaleString();
   }
 
   async function copyTag() {
@@ -128,7 +137,7 @@
       copyTimer = window.setTimeout(() => { copiedConfirm = false; }, 1500);
       oncopied?.();
     } catch {
-      // no-op; clipboard may be unavailable in some contexts
+      // Clipboard may be unavailable
     }
   }
 
@@ -138,11 +147,38 @@
     if (shareTimer !== null) window.clearTimeout(shareTimer);
     shareTimer = window.setTimeout(() => { shareConfirm = false; }, 1500);
   }
+
+  const overflowItems = $derived.by((): OverflowMenuItem[] => {
+    const list: OverflowMenuItem[] = [];
+    if (canFlip && onflip) {
+      list.push({
+        id: "flip",
+        label: `Switch to Image ${currentVariant === 1 ? 2 : 1}`,
+        onclick: () => onflip(),
+      });
+    }
+    if (ontoggleCompare) {
+      list.push({
+        id: "compare",
+        label: inCompare ? "Remove from Compare" : "Pin to Compare",
+        active: inCompare,
+        onclick: () => ontoggleCompare(),
+      });
+    }
+    if (onshare) {
+      list.push({
+        id: "share",
+        label: shareConfirm ? "Link copied" : "Share link",
+        active: shareConfirm,
+        onclick: () => shareArtist(),
+      });
+    }
+    return list;
+  });
 </script>
 
-<svelte:window onkeydown={onBackdropKey} />
-
 <div
+  use:portal
   transition:fade={{ duration: 200 }}
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
   role="dialog"
@@ -155,6 +191,16 @@
     aria-label="Close"
     onclick={onclose}
   ></button>
+
+  <button
+    type="button"
+    onclick={onclose}
+    aria-label="Close"
+    title="Close"
+    class="fixed right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900/90 text-base text-neutral-300 shadow-lg transition-colors hover:border-accent-500 hover:text-neutral-50"
+  >
+    ✕
+  </button>
 
   {#if onprev}
     <button
@@ -181,33 +227,36 @@
 
   <div
     transition:fade={{ duration: 150 }}
-    class="relative z-10 flex w-auto max-w-[92vw] max-h-[92vh] flex-col items-center gap-3 overflow-auto p-4">
+    class="relative z-10 flex w-auto max-w-[92vw] max-h-[92vh] flex-col items-center gap-3 overflow-auto p-4"
+  >
     {#if entry.hasImage && entry.imageUrl}
       <button
         type="button"
         onclick={cycleZoom}
         style="zoom: {zoom}; transition: zoom 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);"
         class="block shrink-0 perspective-[600px] {zoom > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'} focus:outline-none"
-        aria-label="{zoom > 1 ? 'Zoom out' : 'Zoom in'}"
-        title="{zoom > 1 ? 'Click to zoom out' : 'Click to zoom in'}"
+        aria-label={zoom > 1 ? "Zoom out" : "Zoom in"}
+        title={zoom > 1 ? "Zoom out" : "Zoom in"}
       >
         <img
           src={entry.imageUrl}
           alt={entry.tag}
+          width="720"
+          height="926"
           use:flipImage={{ slug: entry.slug, variant: currentVariant }}
-          class="block {similarHits.length > 0 ? 'max-h-[68vh]' : 'max-h-[78vh]'} max-w-[88vw] w-auto rounded-lg border border-neutral-800 object-contain shadow-2xl backface-hidden"
+          class="block aspect-[720/926] {similarHits.length > 0 ? 'max-h-[68vh]' : 'max-h-[78vh]'} max-w-[88vw] w-auto rounded-lg border border-neutral-800 object-contain shadow-2xl backface-hidden"
         />
       </button>
     {:else}
       <div
         class="flex aspect-3/4 h-[68vh] shrink-0 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-sm text-neutral-500"
       >
-        no preview available
+        No preview available
       </div>
     {/if}
 
     <div
-      class="w-full shrink-0 flex flex-col gap-2.5 rounded-lg border border-neutral-800 bg-neutral-900/95 px-4 py-3"
+      class="flex w-full shrink-0 flex-col gap-2.5 rounded-lg border border-neutral-800 bg-neutral-900/95 px-4 py-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
@@ -220,19 +269,22 @@
             {displayTag(entry.tag)}
           </a>
           <div class="mt-0.5 text-xs text-neutral-500">
-            {displayPostCount(entry)} posts
+            <span class="tabular-nums">{displayPostCount(entry)}</span> posts
             {#if entry.aliases.length > 0}
               · aliases: {entry.aliases.map((a) => a.replace(/^@/, "")).join(", ")}
             {/if}
           </div>
           {#if styleFacets.length > 0}
-            <div class="mt-1.5 flex flex-wrap gap-1">
-              {#each styleFacets as facet (facet.id)}
+            <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-neutral-400">
+              {#each styleFacets as facet, idx (facet.id)}
+                {#if idx > 0}
+                  <span class="text-neutral-600" aria-hidden="true">·</span>
+                {/if}
                 <button
                   type="button"
                   onclick={() => onselectFacet?.(facet.id)}
-                  title="{facet.description} — filter gallery by {facet.label}"
-                  class="rounded-full border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-accent-500 hover:text-[var(--accent-ink)]"
+                  title="{facet.description}. Filter gallery by {facet.label}."
+                  class="transition-colors hover:text-[var(--accent-ink)] hover:underline"
                 >
                   {facet.label}
                 </button>
@@ -240,21 +292,16 @@
             </div>
           {/if}
         </div>
-        <div class="flex shrink-0 flex-wrap gap-2">
-          {#if canFlip}
-            <button
-              type="button"
-              class="flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-indigo-500 hover:bg-neutral-700"
-              onclick={onflip}
-              title="Switch preview image"
-              aria-label="Switch preview image"
-            >
-              <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true">
-                <path d="M4 4h7V2l3 3-3 3V6H4V4zm8 8H5v2l-3-3 3-3v2h7v2z" />
-              </svg>
-              Image {currentVariant}
-            </button>
-          {/if}
+        <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="rounded-md border px-3 py-1.5 text-xs transition-colors {copiedConfirm
+              ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
+              : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
+            onclick={copyTag}
+          >
+            {copiedConfirm ? "Copied" : "Copy tag"}
+          </button>
           {#if ontoggleMixer}
             <button
               type="button"
@@ -263,38 +310,7 @@
                 ? 'border-accent-500 bg-[var(--rail-active-bg)] text-[var(--accent-ink)]'
                 : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
             >
-              {inMixer ? "✓ In Mix" : "+ Mix"}
-            </button>
-          {/if}
-          {#if ontoggleCompare}
-            <button
-              type="button"
-              onclick={ontoggleCompare}
-              class="rounded-md border px-3 py-1.5 text-xs font-medium transition-colors {inCompare
-                ? 'border-accent-500 bg-[var(--rail-active-bg)] text-[var(--accent-ink)]'
-                : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
-            >
-              {inCompare ? "✓ Comparing" : "Compare"}
-            </button>
-          {/if}
-          <button
-            type="button"
-            class="rounded-md border px-3 py-1.5 text-xs transition-colors {copiedConfirm
-              ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
-              : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-indigo-500 hover:bg-neutral-700'}"
-            onclick={copyTag}
-          >
-            {copiedConfirm ? "Copied!" : "Copy tag"}
-          </button>
-          {#if onshare}
-            <button
-              type="button"
-              class="rounded-md border px-3 py-1.5 text-xs transition-colors {shareConfirm
-                ? 'border-emerald-500 bg-emerald-600/20 text-emerald-300'
-                : 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-accent-500 hover:bg-neutral-700'}"
-              onclick={shareArtist}
-            >
-              {shareConfirm ? "Link copied!" : "Share"}
+              {inMixer ? "In Mix" : "+ Mix"}
             </button>
           {/if}
           {#if oninsertTag}
@@ -309,19 +325,15 @@
             <button
               type="button"
               onclick={onsendToMooshieUi}
-              title="Send artist tag straight into MooshieUI"
+              title="Send artist tag into MooshieUI"
               class="rounded-md bg-accent-500 px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-accent-400"
             >
               MooshieUI
             </button>
           {/if}
-          <button
-            type="button"
-            class="rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:border-neutral-500"
-            onclick={onclose}
-          >
-            Close
-          </button>
+          {#if overflowItems.length > 0}
+            <OverflowMenu items={overflowItems} label="More artist actions" />
+          {/if}
         </div>
       </div>
 
@@ -354,6 +366,8 @@
                     <img
                       src={sim.thumbUrl}
                       alt={sim.tag}
+                      width="720"
+                      height="926"
                       loading="lazy"
                       class="h-full w-full object-cover"
                     />

@@ -67,7 +67,12 @@ export {
   type InspectedArtistMatch,
   type PromptInspectResult,
 } from "./promptInspector.js";
+export { portal } from "./portal.js";
 export { default as ArtistGalleryPage } from "./components/ArtistGalleryPage.svelte";
 export { default as ArtistCard } from "./components/ArtistCard.svelte";
 export { default as ArtistLightbox } from "./components/ArtistLightbox.svelte";
 export { default as ArtistHoverPreview } from "./components/ArtistHoverPreview.svelte";
+export { default as Spinner } from "./components/Spinner.svelte";
+export { default as Skeleton } from "./components/Skeleton.svelte";
+export { default as InfoTip } from "./components/InfoTip.svelte";
+export { default as OverflowMenu, type OverflowMenuItem } from "./components/OverflowMenu.svelte";

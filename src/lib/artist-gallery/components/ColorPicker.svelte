@@ -1,18 +1,21 @@
 <script lang="ts">
+  import { portal } from "../portal.js";
+
   interface Props {
     value: string;
     onchange: (color: string) => void;
+    inline?: boolean;
   }
 
-  let { value = "#818cf8", onchange }: Props = $props();
+  let { value = "#818cf8", onchange, inline = false }: Props = $props();
 
   const PRESETS = [
-    "#818cf8","#f472b6","#34d399","#fbbf24",
-    "#60a5fa","#f87171","#a78bfa","#2dd4bf",
-    "#e879f9","#22d3ee","#fb923c","#4ade80",
+    "#818cf8", "#f472b6", "#34d399", "#fbbf24",
+    "#60a5fa", "#f87171", "#a78bfa", "#2dd4bf",
+    "#e879f9", "#22d3ee", "#fb923c", "#4ade80",
   ];
 
-  // ── Colour math ─────────────────────────────────────────────────────────────
+  // Colour math
 
   function hexToRgb(hex: string): [number, number, number] {
     const h = hex.replace("#", "").padEnd(6, "0");
@@ -60,7 +63,7 @@
     return "#" + [r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("");
   }
 
-  // ── State ────────────────────────────────────────────────────────────────────
+  // State
 
   let open = $state(false);
   let triggerEl = $state<HTMLButtonElement | null>(null);
@@ -69,12 +72,10 @@
   let hueEl = $state<HTMLDivElement | null>(null);
   let panelPos = $state({ top: 0, left: 0 });
 
-  // Initialise with a placeholder — $effect sets real values before first interaction
   let hue = $state(0);
   let sat = $state(0);
   let bri = $state(1);
   let hexText = $state("#000000");
-  // Plain (non-reactive) guard prevents the $effect from re-applying our own emissions
   let lastEmitted = "#";
 
   $effect(() => {
@@ -85,6 +86,27 @@
       hexText = v;
       lastEmitted = v;
     }
+  });
+
+  $effect(() => {
+    if (inline || !open) return;
+    const onOutside = (e: MouseEvent) => {
+      const t = e.target as Node | null;
+      if (t && (triggerEl?.contains(t) || panelEl?.contains(t))) return;
+      open = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        open = false;
+      }
+    };
+    document.addEventListener("click", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
   });
 
   const currHex = $derived(toHex(...hsvToRgb(hue, sat, bri)));
@@ -100,15 +122,13 @@
     onchange(hex);
   }
 
-  // ── Panel positioning ────────────────────────────────────────────────────────
-
   function toggle() {
     if (open) { open = false; return; }
     if (triggerEl) {
       const r = triggerEl.getBoundingClientRect();
       const panelH = 268;
       const panelW = 216;
-      const left = Math.min(r.left, window.innerWidth - panelW - 8);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - panelW - 8));
       const top = r.bottom + panelH + 8 > window.innerHeight
         ? Math.max(8, r.top - panelH - 4)
         : r.bottom + 4;
@@ -117,14 +137,7 @@
     open = true;
   }
 
-  function onOutsideClick(e: MouseEvent) {
-    if (!open) return;
-    const t = e.target as Node;
-    if (triggerEl?.contains(t) || panelEl?.contains(t)) return;
-    open = false;
-  }
-
-  // ── SV picker drag ───────────────────────────────────────────────────────────
+  // SV picker drag
 
   function onSVDown(e: PointerEvent) {
     e.preventDefault();
@@ -145,7 +158,7 @@
     emit();
   }
 
-  // ── Hue drag ─────────────────────────────────────────────────────────────────
+  // Hue drag
 
   function onHueDown(e: PointerEvent) {
     e.preventDefault();
@@ -165,7 +178,7 @@
     emit();
   }
 
-  // ── Hex input ─────────────────────────────────────────────────────────────────
+  // Hex input
 
   function onHexInput(e: Event) {
     let str = (e.target as HTMLInputElement).value.trim();
@@ -184,81 +197,88 @@
   }
 </script>
 
-<svelte:document onclick={onOutsideClick} />
-
-<button
-  bind:this={triggerEl}
-  type="button"
-  onclick={toggle}
-  class="h-7 w-7 shrink-0 cursor-pointer rounded border-2 border-neutral-700 transition-colors hover:border-neutral-500 focus:outline-none focus:border-indigo-500"
-  style="background-color: {value};"
-  title="Pick colour"
-  aria-label="Pick colour"
-></button>
-
-{#if open}
+{#snippet pickerBody()}
   <div
-    bind:this={panelEl}
-    class="fixed z-200 w-54 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl"
-    style="top: {panelPos.top}px; left: {panelPos.left}px;"
-    role="dialog"
-    aria-label="Colour picker"
+    bind:this={pickerEl}
+    class="relative mb-2.5 h-24 w-full cursor-crosshair select-none overflow-hidden rounded-lg touch-none"
+    style="background: linear-gradient(to bottom, transparent, #000), linear-gradient(to right, #fff, {hueColor});"
+    onpointerdown={onSVDown}
+    onpointermove={onSVMove}
+    role="presentation"
   >
-    <!-- SV area -->
     <div
-      bind:this={pickerEl}
-      class="relative mb-2.5 h-28 w-full cursor-crosshair select-none overflow-hidden rounded-lg touch-none"
-      style="background: linear-gradient(to bottom, transparent, #000), linear-gradient(to right, #fff, {hueColor});"
-      onpointerdown={onSVDown}
-      onpointermove={onSVMove}
-      role="presentation"
-    >
-      <div
-        class="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
-        style="left: {svLeft}%; top: {svTop}%; background-color: {currHex};"
-      ></div>
-    </div>
-
-    <!-- Hue strip -->
-    <div
-      bind:this={hueEl}
-      class="relative mb-3 h-3.5 w-full cursor-pointer select-none overflow-hidden rounded-full touch-none"
-      style="background: linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);"
-      onpointerdown={onHueDown}
-      onpointermove={onHueMove}
-      role="presentation"
-    >
-      <div
-        class="pointer-events-none absolute top-1/2 h-5 w-3 -translate-x-1/2 -translate-y-1/2 rounded border-2 border-white shadow-md"
-        style="left: {hueLeft}%; background-color: {hueColor};"
-      ></div>
-    </div>
-
-    <!-- Presets grid -->
-    <div class="mb-2.5 grid grid-cols-6 gap-1">
-      {#each PRESETS as p (p)}
-        <button
-          type="button"
-          onclick={() => pickPreset(p)}
-          class="h-6 w-full rounded border-2 transition-transform hover:scale-110 {currHex.toLowerCase() === p.toLowerCase() ? 'border-[var(--text-strong)] scale-110' : 'border-transparent'}"
-          style="background-color: {p};"
-          title={p}
-        ></button>
-      {/each}
-    </div>
-
-    <!-- Hex input -->
-    <div class="flex items-center gap-2">
-      <div class="h-6 w-6 shrink-0 rounded border border-neutral-700" style="background-color: {currHex};"></div>
-      <input
-        type="text"
-        value={hexText}
-        oninput={onHexInput}
-        maxlength={7}
-        spellcheck={false}
-        class="flex-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-1 font-mono text-xs uppercase text-neutral-200 focus:border-indigo-500 focus:outline-none"
-        placeholder="#000000"
-      />
-    </div>
+      class="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+      style="left: {svLeft}%; top: {svTop}%; background-color: {currHex};"
+    ></div>
   </div>
+
+  <div
+    bind:this={hueEl}
+    class="relative mb-3 h-3.5 w-full cursor-pointer select-none overflow-hidden rounded-full touch-none"
+    style="background: linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);"
+    onpointerdown={onHueDown}
+    onpointermove={onHueMove}
+    role="presentation"
+  >
+    <div
+      class="pointer-events-none absolute top-1/2 h-5 w-3 -translate-x-1/2 -translate-y-1/2 rounded border-2 border-white shadow-md"
+      style="left: {hueLeft}%; background-color: {hueColor};"
+    ></div>
+  </div>
+
+  <div class="mb-2.5 grid grid-cols-6 gap-1">
+    {#each PRESETS as p (p)}
+      <button
+        type="button"
+        onclick={() => pickPreset(p)}
+        aria-label="Select colour {p}"
+        class="h-6 w-full rounded border-2 transition-transform hover:scale-110 {currHex.toLowerCase() === p.toLowerCase() ? 'border-[var(--text-strong)] scale-110' : 'border-transparent'}"
+        style="background-color: {p};"
+        title={p}
+      ></button>
+    {/each}
+  </div>
+
+  <div class="flex items-center gap-2">
+    <div class="h-6 w-6 shrink-0 rounded border border-neutral-700" style="background-color: {currHex};"></div>
+    <input
+      type="text"
+      value={hexText}
+      oninput={onHexInput}
+      maxlength={7}
+      spellcheck={false}
+      aria-label="Hex colour code"
+      class="flex-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-1 font-mono text-xs uppercase text-neutral-200 focus:border-accent-500 focus:outline-none"
+      placeholder="#000000"
+    />
+  </div>
+{/snippet}
+
+{#if inline}
+  <div class="w-full pt-2">
+    {@render pickerBody()}
+  </div>
+{:else}
+  <button
+    bind:this={triggerEl}
+    type="button"
+    onclick={toggle}
+    class="h-7 w-7 shrink-0 cursor-pointer rounded border-2 border-neutral-700 transition-colors hover:border-neutral-500 focus:border-accent-500 focus:outline-none"
+    style="background-color: {value};"
+    title="Pick colour"
+    aria-label="Pick colour"
+  ></button>
+
+  {#if open}
+    <div
+      use:portal
+      bind:this={panelEl}
+      class="fixed z-[85] w-54 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl"
+      style="top: {panelPos.top}px; left: {panelPos.left}px;"
+      role="region"
+      aria-label="Colour picker"
+    >
+      {@render pickerBody()}
+    </div>
+  {/if}
 {/if}
