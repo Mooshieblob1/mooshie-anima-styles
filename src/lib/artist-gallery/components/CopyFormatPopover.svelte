@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { portal } from "../portal.js";
   import {
     COPY_PRESETS,
     formatCopiedTag,
@@ -37,6 +38,23 @@
   let popoverW = $state(320);
   let popoverH = $state(480);
 
+  $effect(() => {
+    const updateViewport = () => {
+      viewportW = window.innerWidth;
+      viewportH = window.innerHeight;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onclose();
+    };
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", updateViewport);
+      window.removeEventListener("keydown", onKey);
+    };
+  });
+
   const clampedLeft = $derived.by(() => {
     const desired = anchor.placement === "right" ? anchor.right + GAP : anchor.left;
     const maxLeft = Math.max(MARGIN, viewportW - popoverW - MARGIN);
@@ -72,15 +90,8 @@
   }
 </script>
 
-<svelte:window
-  bind:innerWidth={viewportW}
-  bind:innerHeight={viewportH}
-  onkeydown={(e) => {
-    if (e.key === "Escape") onclose();
-  }}
-/>
-
 <div
+  use:portal
   role="dialog"
   tabindex="-1"
   aria-label="Copy tag format"
@@ -105,17 +116,17 @@
     >✕</button>
   </div>
 
-  <div class="space-y-1">
+  <div class="space-y-0.5">
     {#each presetEntries as [id, preset] (id)}
       {@const selected = value.preset === id}
       <button
         type="button"
         onclick={() => selectPreset(id)}
-        class="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors {selected
-          ? 'border-accent-500 bg-[var(--rail-active-bg)] text-neutral-50'
-          : 'border-neutral-800 bg-neutral-950/70 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800'}"
+        class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors {selected
+          ? 'bg-[var(--rail-active-bg)] text-neutral-50'
+          : 'text-neutral-300 hover:bg-neutral-800'}"
       >
-        <span class="flex items-center gap-2 min-w-0">
+        <span class="flex min-w-0 items-center gap-2">
           <span
             class="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border {selected
               ? 'border-accent-500'
@@ -164,15 +175,15 @@
     </label>
   </div>
 
-  <div class="mt-2.5 rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-2 text-[11px]">
+  <div class="mt-2.5 border-t border-neutral-800 pt-2.5 text-[11px]">
     <div class="mb-1 text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-      Live preview
+      Preview
     </div>
     <div class="truncate font-mono text-neutral-200">
       <span class="text-neutral-500">Tag: </span>{formatCopiedTag(SAMPLE_TAG, value)}
     </div>
     <div class="mt-0.5 truncate font-mono text-[var(--accent-ink)]">
-      <span class="text-neutral-500">1.3×: </span>{formatWeightedTag(SAMPLE_TAG, 1.3, value)}
+      <span class="text-neutral-500 tabular-nums">1.3×: </span>{formatWeightedTag(SAMPLE_TAG, 1.3, value)}
     </div>
   </div>
 </div>

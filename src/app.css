@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   Anima Style Gallery — MooshieUI design system foundation.
+   Anima Style Gallery - MooshieUI design system foundation.
    Dark is the default, canonical canvas; `.light` (toggled on <html> by the
    theme $effect) re-points the surface/text/border roles. One Mooshie-Yellow
    accent (#ffcc00); status colors stay (emerald success, red danger).
@@ -45,7 +45,7 @@ body {
   --neutral-900: #171717;
   --neutral-950: #0a0a0a;
 
-  /* Brand accent — Mooshie Yellow */
+  /* Brand accent - Mooshie Yellow */
   --accent-50:  #fffdf0;
   --accent-100: #fff8d1;
   --accent-200: #ffef9e;
@@ -57,7 +57,7 @@ body {
   --accent-800: #7a5c00;
   --accent-900: #5c4600;
   --accent-950: #3d2f00;
-  --accent-foreground: #111111;   /* text ON accent fills — near-black, never white */
+  --accent-foreground: #111111;   /* text ON accent fills - near-black, never white */
   --accent:        var(--accent-500);
   --accent-hover:  var(--accent-400);
 
@@ -211,7 +211,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   Light variant — re-points the role tokens to warm paper values. Accent
+   Light variant - re-points the role tokens to warm paper values. Accent
    fills stay yellow (dark text on them reads in both modes); accent *text*
    and the rail active state shift to legible values. Toggled on <html>.
    -------------------------------------------------------------------------- */
@@ -238,7 +238,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   Shell chrome — selection, focus, scrollbar, hover-reveal affordances.
+   Shell chrome - selection, focus, scrollbar, hover-reveal affordances.
    -------------------------------------------------------------------------- */
 ::selection { background: color-mix(in srgb, var(--accent-500) 35%, transparent); }
 
@@ -275,4 +275,13 @@ input[type="number"]::-webkit-inner-spin-button { opacity: 0.4; }
 @keyframes slideInLeft {
   from { transform: translateX(-100%); }
   to   { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createArtistGalleryStore } from "../store.svelte.js";
   import type { ArtistEntry } from "../types.js";
+  import Skeleton from "./Skeleton.svelte";
 
   interface Props {
     manifestUrl: string;
@@ -10,7 +11,7 @@
 
   let { manifestUrl, slugOrTag }: Props = $props();
 
-  const store = createArtistGalleryStore(manifestUrl);
+  const store = $derived(createArtistGalleryStore(manifestUrl));
 
   let entry = $state<ArtistEntry | null>(null);
   let loading = $state(false);
@@ -39,16 +40,18 @@
   class="pointer-events-none flex h-44 w-32 items-center justify-center overflow-hidden rounded-md border border-neutral-700 bg-neutral-900 shadow-xl"
 >
   {#if loading}
-    <div class="h-full w-full animate-pulse bg-neutral-800"></div>
+    <Skeleton class="h-full w-full rounded-none" />
   {:else if entry && entry.imageUrl && !failed}
     <img
       src={entry.imageUrl}
       alt={entry.tag}
+      width="128"
+      height="176"
       loading="eager"
       decoding="async"
       class="h-full w-full object-cover"
     />
   {:else}
-    <span class="px-2 text-center text-[10px] text-neutral-500">no preview</span>
+    <span class="px-2 text-center text-[10px] text-neutral-500">No preview</span>
   {/if}
 </div>

@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { portal } from "../portal.js";
   import {
     extractArtistsFromPrompt,
     extractPromptFromImageBytes,
     type ExtractedImagePrompt,
   } from "../promptInspector.js";
   import type { ArtistSearchHit } from "../types.js";
+  import InfoTip from "./InfoTip.svelte";
+  import Spinner from "./Spinner.svelte";
 
   interface Props {
     allEntries: ArtistSearchHit[];
@@ -38,6 +41,14 @@
   let loadedFileName = $state("");
   let dropActive = $state(false);
   let fileInput = $state<HTMLInputElement | null>(null);
+
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onclose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   $effect(() => {
     if (initialPrompt && !promptText) {
@@ -100,13 +111,8 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (e.key === "Escape") onclose();
-  }}
-/>
-
 <div
+  use:portal
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
   role="dialog"
   aria-modal="true"
@@ -124,11 +130,9 @@
     style="max-height: 88vh;"
   >
     <div class="flex shrink-0 items-center justify-between border-b border-neutral-800 px-5 py-3.5">
-      <div>
+      <div class="flex items-center gap-1">
         <h2 class="text-sm font-semibold text-neutral-100">Inspect Image or Prompt</h2>
-        <p class="text-xs text-neutral-400">
-          Drop a generated PNG/WebP/JPEG or paste any prompt to extract artist styles.
-        </p>
+        <InfoTip text="Reads ComfyUI, MooshieUI, A1111, Forge, and NovelAI metadata locally in your browser." />
       </div>
       <button
         type="button"
@@ -139,7 +143,6 @@
     </div>
 
     <div class="flex-1 space-y-3 overflow-y-auto p-5">
-      <!-- Image Dropzone -->
       <div
         role="button"
         tabindex="0"
@@ -157,23 +160,24 @@
           ? 'border-accent-500 bg-[var(--rail-active-bg)]'
           : 'border-neutral-700 bg-neutral-950/70 hover:border-accent-500'}"
       >
-        <span class="text-xs font-medium text-neutral-200">
-          {#if parseStatus === "reading"}
-            Reading metadata from {loadedFileName}…
-          {:else}
-            Drop an image here or <span class="text-[var(--accent-ink)] underline">choose a file</span>
-          {/if}
-        </span>
-        <span class="text-[11px] text-neutral-500">
-          Supports ComfyUI / MooshieUI, A1111 / Forge, and NovelAI PNG/WebP/JPEG metadata (runs locally)
-        </span>
+        {#if parseStatus === "reading"}
+          <span class="inline-flex items-center gap-2 text-xs font-medium text-neutral-200">
+            <Spinner size="h-3.5 w-3.5" />
+            <span>Reading {loadedFileName}</span>
+          </span>
+        {:else}
+          <span class="text-xs font-medium text-neutral-200">
+            Drop PNG, WebP, or JPEG or <span class="text-[var(--accent-ink)] underline">choose a file</span>
+          </span>
+        {/if}
+
         {#if parseStatus === "found" && extractedMeta}
-          <span class="mt-1 rounded-full border border-emerald-500/50 bg-emerald-600/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-            Extracted from {extractedMeta.sourceFormat} ({loadedFileName})
+          <span class="mt-1 text-xs font-medium text-success-text">
+            Extracted · {extractedMeta.sourceFormat} · {loadedFileName}
           </span>
         {:else if parseStatus === "empty"}
-          <span class="mt-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-2.5 py-0.5 text-[11px] text-amber-400">
-            No embedded prompt metadata found in {loadedFileName} — paste the prompt below
+          <span class="mt-1 text-xs text-warning-text">
+            No embedded prompt metadata in {loadedFileName}.
           </span>
         {/if}
       </div>
@@ -186,7 +190,6 @@
         onchange={onFileInputChange}
       />
 
-      <!-- Prompt Textarea -->
       <div>
         <div class="mb-1 flex items-center justify-between">
           <label for="inspector-prompt-input" class="text-xs font-medium text-neutral-300">
@@ -208,7 +211,7 @@
           id="inspector-prompt-input"
           rows="4"
           bind:value={promptText}
-          placeholder="Paste any prompt (tags, weights, prose) to detect artists…"
+          placeholder="Paste a prompt to detect artists"
           class="w-full rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 font-mono text-xs text-neutral-100 placeholder-neutral-500 focus:border-accent-500 focus:outline-none"
         ></textarea>
         {#if extractedMeta?.negativePrompt}
@@ -218,10 +221,9 @@
         {/if}
       </div>
 
-      <!-- Detected Artists -->
       <div class="border-t border-neutral-800 pt-3">
         <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-neutral-200">
+          <span class="text-xs font-semibold text-neutral-200 tabular-nums">
             {inspectResult.matches.length} {inspectResult.matches.length === 1 ? "artist" : "artists"} detected
           </span>
           {#if inspectResult.matches.length > 0}
@@ -274,10 +276,10 @@
         </div>
 
         {#if inspectResult.matches.length === 0}
-          <p class="rounded-lg border border-neutral-800 bg-neutral-950/50 py-6 text-center text-xs text-neutral-500">
+          <p class="py-6 text-center text-xs text-neutral-500">
             {promptText.trim()
-              ? "No matching Anima artist tags found in that prompt."
-              : "Detected artist style previews will appear here."}
+              ? "No matching artist tags found."
+              : "Drop an image or paste a prompt."}
           </p>
         {:else}
           <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
@@ -294,16 +296,18 @@
                     <img
                       src={url}
                       alt={m.hit.tag}
+                      width="720"
+                      height="926"
                       loading="lazy"
                       class="h-full w-full object-cover"
                     />
                   {:else}
                     <div class="flex h-full w-full items-center justify-center text-xs text-neutral-500">
-                      no preview
+                      No preview
                     </div>
                   {/if}
                   {#if hasWeight}
-                    <span class="absolute left-1 top-1 rounded bg-accent-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[var(--accent-foreground)]">
+                    <span class="absolute left-1 top-1 rounded bg-accent-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[var(--accent-foreground)] tabular-nums">
                       {m.weight.toFixed(1)}×
                     </span>
                   {/if}

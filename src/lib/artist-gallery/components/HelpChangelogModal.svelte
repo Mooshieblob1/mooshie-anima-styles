@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { portal } from "../portal.js";
+
   interface Props {
     onclose: () => void;
   }
@@ -7,51 +9,60 @@
 
   let tab = $state<"shortcuts" | "changelog">("shortcuts");
 
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onclose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const SHORTCUTS: Array<[string, string]> = [
-    ["Type anywhere", "Auto-focus search input"],
-    ["4 – 0", "Snap card grid size (4 = largest, 0 = smallest)"],
+    ["Type anywhere", "Focus search input"],
+    ["4 to 0", "Snap card grid size (4 largest, 0 smallest)"],
     ["Right-click card", "Copy artist tag in active format"],
-    ["← / → in lightbox", "Previous / next artist"],
-    ["Click lightbox image", "Toggle 1.8× detail zoom"],
-    ["Esc", "Close active modal or popover"],
-    ["Drag & drop image", "Extract artist tags from PNG / WebP / JPEG"],
+    ["Left / Right in lightbox", "Previous / next artist"],
+    ["Click lightbox image", "Toggle 1.8× zoom"],
+    ["Esc", "Close active modal or menu"],
+    ["Drop image", "Extract artist tags from PNG, WebP, or JPEG"],
+  ];
+
+  const SEARCH_TIPS: Array<[string, string]> = [
+    ["dairi, ciloranko", "Comma-separated OR search for multiple artists."],
+    ["(@dairi:1.3)", "Paste weighted tags; weight wrappers strip automatically."],
+    ["-chibi", "Exclude matching tags, aliases, or notes."],
   ];
 
   const WHATS_NEW: Array<{ title: string; detail: string }> = [
     {
       title: "Send to MooshieUI",
-      detail: "Send an artist, weighted Style Mix, or comparison straight into MooshieUI via mooshieui:// (with automatic clipboard fallback).",
+      detail: "Send an artist, weighted mix, or comparison into MooshieUI via mooshieui:// with clipboard fallback.",
     },
     {
-      title: "Drop Image / Prompt Inspector",
-      detail: "Drop any generated image or paste a messy prompt to detect every artist style, preserve weights, and load into Mixer or Compare.",
+      title: "Image & Prompt Inspector",
+      detail: "Drop a generated image or paste a prompt to detect artist tags, keep weights, and load into Mixer or Compare.",
     },
     {
       title: "Side-by-Side Compare",
-      detail: "Pin 2–4 artists side-by-side with synced Image 1 / Image 2 flipping and synced detail zoom.",
+      detail: "Pin 2-4 artists with synced Image 1 and Image 2 flipping and synced detail zoom.",
     },
     {
       title: "Style Mixer & Copy Formats",
-      detail: "Blend multiple artists with per-slot weights, lock keepers, roll random slots, and switch syntax presets (Anima, artist:, NovelAI, Danbooru).",
+      detail: "Blend artists with per-slot weights, lock keepers, roll random slots, and switch prompt syntax presets.",
     },
     {
-      title: "Visual Style Discovery & Aliases",
-      detail: "Filter 2,255 top artists by 10 visual facets, jump to Similar Styles in the lightbox, and search aliases, comma lists, or -exclude terms.",
+      title: "Visual Facets & Aliases",
+      detail: "Filter top artists by 10 visual facets, browse similar styles in the lightbox, and search aliases or -exclude terms.",
     },
     {
-      title: "Shareable Links & Recent History",
-      detail: "Share artists (?artist=), mixes (?mix=), and favourite packs (?pack=) by URL, and recall your last 60 viewed or copied artists.",
+      title: "Share Links & Recent History",
+      detail: "Share artists (?artist=), mixes (?mix=), and packs (?pack=) by URL, and revisit recent artists.",
     },
   ];
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (e.key === "Escape") onclose();
-  }}
-/>
-
 <div
+  use:portal
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
   role="dialog"
   aria-modal="true"
@@ -102,11 +113,11 @@
         <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
           Keyboard &amp; Mouse Shortcuts
         </h3>
-        <table class="mb-4 w-full border-collapse">
+        <table class="mb-5 w-full border-collapse">
           <tbody>
             {#each SHORTCUTS as [key, desc]}
               <tr class="border-b border-neutral-800 last:border-b-0">
-                <td class="py-2 pr-3 font-mono font-medium text-[var(--accent-ink)] whitespace-nowrap">
+                <td class="whitespace-nowrap py-2 pr-3 font-mono font-medium text-[var(--accent-ink)]">
                   {key}
                 </td>
                 <td class="py-2 text-neutral-300">{desc}</td>
@@ -115,29 +126,30 @@
           </tbody>
         </table>
 
-        <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-          Search Tips
+        <h3 class="mb-2 border-t border-neutral-800 pt-4 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+          Search Syntax
         </h3>
-        <ul class="mb-4 space-y-1.5 text-neutral-300">
-          <li>
-            <span class="font-mono text-[var(--accent-ink)]">dairi, ciloranko</span> — comma-separated OR lookup to view multiple artists at once.
-          </li>
-          <li>
-            <span class="font-mono text-[var(--accent-ink)]">(@dairi:1.3)</span> — paste weighted tags straight into search; weight wrappers strip automatically.
-          </li>
-          <li>
-            <span class="font-mono text-[var(--accent-ink)]">-chibi</span> — exclude matching tags, aliases, or personal notes.
-          </li>
-        </ul>
+        <table class="mb-4 w-full border-collapse">
+          <tbody>
+            {#each SEARCH_TIPS as [syntax, desc]}
+              <tr class="border-b border-neutral-800 last:border-b-0">
+                <td class="whitespace-nowrap py-2 pr-3 font-mono font-medium text-[var(--accent-ink)]">
+                  {syntax}
+                </td>
+                <td class="py-2 text-neutral-300">{desc}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
 
-        <div class="rounded-lg border border-neutral-800 bg-neutral-950 p-3 text-neutral-400">
-          <span class="font-semibold text-neutral-200">Send to MooshieUI:</span> uses
-          <span class="font-mono text-[var(--accent-ink)]">mooshieui://</span> deep links to hand off artists into the desktop app and automatically copies the formatted tags as a clipboard fallback.
+        <div class="border-t border-neutral-800 pt-3 text-neutral-400">
+          <span class="font-semibold text-neutral-200">MooshieUI:</span> Opens
+          <span class="font-mono text-[var(--accent-ink)]">mooshieui://</span> links and copies formatted tags to the clipboard.
         </div>
       {:else}
-        <div class="space-y-3">
+        <div>
           {#each WHATS_NEW as item}
-            <div class="rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+            <div class="border-b border-neutral-800 py-3 first:pt-0 last:border-b-0 last:pb-0">
               <div class="font-semibold text-[var(--accent-ink)]">{item.title}</div>
               <p class="mt-1 leading-relaxed text-neutral-300">{item.detail}</p>
             </div>
